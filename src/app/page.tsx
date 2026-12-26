@@ -1,8 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { DirectorioClient, type ComercioItem } from '@/components/DirectorioClient';
 
-export const dynamic = 'force-dynamic';
-
 const FALLBACK_COMERCIOS: ComercioItem[] = [
   {
     id: 'demo-chayo',
@@ -35,7 +33,9 @@ async function cargarComercios(): Promise<ComercioItem[]> {
 
     const { data, error } = await supabase
       .from('comercios')
-      .select('id, nombre, rubro, precio_ref, verificado, estado_pago, whatsapp, imagen_url, descripcion')
+      .select(
+        'id, nombre, rubro, precio_ref, verificado, estado_pago, whatsapp, imagen_url, descripcion'
+      )
       .order('nombre', { ascending: true });
 
     if (error || !data || data.length === 0) {
