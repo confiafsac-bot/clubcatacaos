@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { QrScannerBox } from '@/components/QrScannerBox';
 
@@ -22,6 +22,7 @@ type PasePreview = {
   pase?: {
     id: string;
     codigo: string;
+    dni?: string | null;
     tipo_pase: string;
     activo: boolean;
     creado_en: string | null;
@@ -40,7 +41,8 @@ function ValidarInner() {
   const searchParams = useSearchParams();
   const tab = searchParams.get('tab') === 'caja' ? 'caja' : 'scanner';
 
-  const [codigoPasaporte, setCodigoPasaporte] = useState('CC-2026-8841');
+  const [consultaPase, setConsultaPase] = useState('CC-2026-8841');
+  const [codigoCanonico, setCodigoCanonico] = useState('CC-2026-8841');
   const [comercios, setComercios] = useState<ComercioOption[]>([]);
   const [comercioId, setComercioId] = useState('');
   const [monto, setMonto] = useState<number>(45);
@@ -52,28 +54,36 @@ function ValidarInner() {
   const [resultado, setResultado] = useState<CanjeResponse | null>(null);
   const [redencionesMes, setRedencionesMes] = useState(142);
 
-  async function consultarPase(codigoObjetivo: string) {
-    const limpio = codigoObjetivo.trim().toUpperCase();
+  const consultarPase = useCallback(async (valor: string) => {
+    const limpio = valor.trim();
     if (!limpio) return;
+
     setConsultando(true);
     try {
-      const res = await fetch(`/api/canjes?codigo=${encodeURIComponent(limpio)}`);
+      const res = await fetch(`/api/canjes?q=${encodeURIComponent(limpio)}`);
       const data = (await res.json()) as PasePreview;
       setPreview(data);
+
+      if (data.encontrado && data.pase?.codigo) {
+        setCodigoCanonico(data.pase.codigo);
+      } else if (!/^\d{8}$/.test(limpio)) {
+        setCodigoCanonico(limpio.toUpperCase());
+      }
     } catch {
       setPreview({ encontrado: false });
     } finally {
       setConsultando(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
-    const cod = (searchParams.get('codigo') || 'CC-2026-8841').toUpperCase();
+    const cod = (searchParams.get('codigo') || 'CC-2026-8841').trim();
     const com = searchParams.get('comercio');
-    setCodigoPasaporte(cod);
+    setConsultaPase(cod);
+    setCodigoCanonico(cod.toUpperCase());
     if (com) setComercioId(com);
     void consultarPase(cod);
-  }, [searchParams]);
+  }, [searchParams, consultarPase]);
 
   useEffect(() => {
     let active = true;
@@ -106,6 +116,12 @@ function ValidarInner() {
       return;
     }
 
+    const referencia = (preview?.pase?.codigo || codigoCanonico || consultaPase).trim();
+    if (!referencia || !comercioId) {
+      setResultado({ error: 'Selecciona un comercio y verifica el DNI o código QR.' });
+      return;
+    }
+
     setLoading(true);
     setResultado(null);
 
@@ -114,7 +130,7 @@ function ValidarInner() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          codigo_pasaporte: codigoPasaporte,
+          codigo_pasaporte: referencia,
           comercio_id: comercioId,
           detalle: `Consumo S/ ${monto.toFixed(2)} · Final S/ ${montoFinal.toFixed(2)}${
             aplicarDescuento ? ' (10% Club)' : ''
@@ -127,7 +143,7 @@ function ValidarInner() {
       setResultado(data);
       if (res.ok && data.ok) {
         setRedencionesMes((prev) => prev + 1);
-        void consultarPase(codigoPasaporte);
+        void consultarPase(referencia);
       }
     } catch {
       setResultado({ error: 'Error de red al contactar /api/canjes.' });
@@ -137,7 +153,7 @@ function ValidarInner() {
   }
 
   return (
-    <main className="mx-auto max-w-md px-4 pt-5 space-y-4">
+    <main className="mx-auto max-w-md px-4 pt-5 pb-24 space-y-4">
       <header className="flex items-center justify-between">
         <div>
           <h1 className="text-lg font-bold text-white">
@@ -150,7 +166,6 @@ function ValidarInner() {
         </span>
       </header>
 
-      {/* Selector de modo */}
       <div className="grid grid-cols-2 gap-2 rounded-2xl border border-slate-800 bg-[#101926] p-1">
         <button
           type="button"
@@ -180,25 +195,28 @@ function ValidarInner() {
         <section className="space-y-4">
           <QrScannerBox
             onDetected={(cod) => {
-              setCodigoPasaporte(cod);
-              void consultarPase(cod);
+              const limpio = cod.trim().toUpperCase();
+              setConsultaPase(limpio);
+              setCodigoCanonico(limpio);
+              void consultarPase(limpio);
               setTab('caja');
             }}
           />
 
           <div className="rounded-2xl border border-slate-800 bg-[#101926] p-4 space-y-3">
             <label className="block text-[11px] uppercase tracking-wider text-slate-400">
-              Código manual del pase
+              DNI (8 dígitos) o Código QR
             </label>
             <div className="flex gap-2">
               <input
-                value={codigoPasaporte}
-                onChange={(e) => setCodigoPasaporte(e.target.value.toUpperCase())}
+                value={consultaPase}
+                onChange={(e) => setConsultaPase(e.target.value.trim())}
+                placeholder="Ej. 40123456 o CC-2026-8841"
                 className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono text-white"
               />
               <button
                 type="button"
-                onClick={() => void consultarPase(codigoPasaporte)}
+                onClick={() => void consultarPase(consultaPase)}
                 className="rounded-xl bg-slate-800 px-3.5 text-xs font-semibold text-white hover:bg-slate-700"
               >
                 Buscar
@@ -206,10 +224,13 @@ function ValidarInner() {
             </div>
             <button
               type="button"
-              onClick={() => setTab('caja')}
+              onClick={() => {
+                void consultarPase(consultaPase);
+                setTab('caja');
+              }}
               className="w-full rounded-xl bg-emerald-400 py-2.5 text-xs font-extrabold text-slate-950 hover:bg-emerald-300"
             >
-              Continuar a Caja con {codigoPasaporte}
+              Continuar a Caja con {preview?.pase?.codigo || consultaPase || 'pase'}
             </button>
           </div>
         </section>
@@ -221,15 +242,23 @@ function ValidarInner() {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="block text-[11px] uppercase tracking-wider text-slate-400 mb-1">
-                Código Pasaporte
+                DNI o Código Pase
               </label>
               <div className="flex gap-1.5">
                 <input
-                  value={codigoPasaporte}
-                  onChange={(e) => setCodigoPasaporte(e.target.value.toUpperCase())}
+                  value={consultaPase}
+                  onChange={(e) => setConsultaPase(e.target.value.trim())}
+                  placeholder="40123456 o CC-..."
                   className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono text-white"
                   required
                 />
+                <button
+                  type="button"
+                  onClick={() => void consultarPase(consultaPase)}
+                  className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 text-xs text-slate-200 hover:border-emerald-400"
+                >
+                  Ver
+                </button>
                 <button
                   type="button"
                   onClick={() => setTab('scanner')}
@@ -272,7 +301,9 @@ function ValidarInner() {
           <div className="rounded-2xl border border-emerald-500/40 bg-slate-950/80 p-4 space-y-2">
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>Monto del consumo (S/)</span>
-              <span className="text-emerald-400 font-semibold">Final: S/ {montoFinal.toFixed(2)}</span>
+              <span className="text-emerald-400 font-semibold">
+                Final: S/ {montoFinal.toFixed(2)}
+              </span>
             </div>
             <input
               type="number"
@@ -353,7 +384,7 @@ function ValidarInner() {
               : 'border-amber-500/40 bg-amber-950/30 text-amber-100'
           }`}
         >
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="font-bold">
               {consultando
                 ? 'Consultando pase...'
@@ -363,7 +394,10 @@ function ValidarInner() {
                   : `PASE INACTIVO · ${preview.pase?.tipo_pase}`
                 : 'Pase no encontrado en Supabase'}
             </span>
-            <span className="font-mono text-[11px]">{codigoPasaporte}</span>
+            <span className="font-mono text-[11px]">
+              {preview.pase?.codigo || consultaPase}
+              {preview.pase?.dni ? ` · DNI ${preview.pase.dni}` : ''}
+            </span>
           </div>
 
           {preview.canjes && preview.canjes.length > 0 && (
@@ -399,7 +433,11 @@ function ValidarInner() {
 
 export default function ValidarPage() {
   return (
-    <Suspense fallback={<div className="mx-auto max-w-md px-4 pt-5 h-64 rounded-3xl bg-slate-900 animate-pulse" />}>
+    <Suspense
+      fallback={
+        <div className="mx-auto max-w-md px-4 pt-5 h-64 rounded-3xl bg-slate-900 animate-pulse" />
+      }
+    >
       <ValidarInner />
     </Suspense>
   );

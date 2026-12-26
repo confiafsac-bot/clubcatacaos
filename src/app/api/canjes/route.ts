@@ -3,6 +3,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 type CanjeRequestBody = {
   codigo_pasaporte?: string;
+  dni?: string;
   comercio_id?: string;
   detalle?: string;
   validado_por?: string;
@@ -11,7 +12,6 @@ type CanjeRequestBody = {
 function getSupabaseAdmin(): SupabaseClient | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-
   if (!url || !serviceKey) return null;
 
   return createClient(url, serviceKey, {
@@ -19,16 +19,30 @@ function getSupabaseAdmin(): SupabaseClient | null {
   });
 }
 
-export async function GET(req: NextRequest) {
-  const codigo = (req.nextUrl.searchParams.get('codigo') || '')
-    .trim()
-    .toUpperCase();
+async function buscarPase(supabase: SupabaseClient, consulta: string) {
+  const limpio = consulta.trim();
+  const esDni = /^\d{8}$/.test(limpio);
 
-  if (!codigo) {
-    return NextResponse.json(
-      { error: 'Falta el parámetro codigo.' },
-      { status: 400 }
-    );
+  const query = supabase
+    .from('pases_qr')
+    .select('id, codigo, dni, tipo_pase, activo, creado_en');
+
+  const { data, error } = esDni
+    ? await query.eq('dni', limpio).maybeSingle()
+    : await query.eq('codigo', limpio.toUpperCase()).maybeSingle();
+
+  return { data, error };
+}
+
+export async function GET(req: NextRequest) {
+  const consulta = (
+    req.nextUrl.searchParams.get('q') ||
+    req.nextUrl.searchParams.get('codigo') ||
+    ''
+  ).trim();
+
+  if (!consulta) {
+    return NextResponse.json({ error: 'Falta q o codigo.' }, { status: 400 });
   }
 
   const supabase = getSupabaseAdmin();
@@ -39,19 +53,14 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const { data: pase, error: paseError } = await supabase
-    .from('pases_qr')
-    .select('id, codigo, tipo_pase, activo, creado_en')
-    .eq('codigo', codigo)
-    .maybeSingle();
-
+  const { data: pase, error: paseError } = await buscarPase(supabase, consulta);
   if (paseError) {
     return NextResponse.json({ error: paseError.message }, { status: 500 });
   }
 
   if (!pase) {
     return NextResponse.json(
-      { encontrado: false, codigo, canjes: [] },
+      { encontrado: false, consulta, canjes: [] },
       { status: 404 }
     );
   }
@@ -59,7 +68,7 @@ export async function GET(req: NextRequest) {
   const { data: canjes, error: canjesError } = await supabase
     .from('canjes')
     .select('id, detalle, validado_por, creado_en')
-    .eq('codigo_pasaporte', codigo)
+    .eq('codigo_pasaporte', pase.codigo)
     .order('creado_en', { ascending: false })
     .limit(5);
 
@@ -72,6 +81,7 @@ export async function GET(req: NextRequest) {
     pase: {
       id: pase.id,
       codigo: pase.codigo,
+      dni: pase.dni ?? null,
       tipo_pase: pase.tipo_pase,
       activo: Boolean(pase.activo),
       creado_en: pase.creado_en,
@@ -96,38 +106,33 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'JSON inválido.' }, { status: 400 });
   }
 
-  const codigo = (body.codigo_pasaporte || '').trim().toUpperCase();
+  const referencia = (body.codigo_pasaporte || body.dni || '').trim();
   const comercioId = (body.comercio_id || '').trim();
   const detalle = (body.detalle || 'Redención en caja').trim();
   const validadoPor = (body.validado_por || 'caja_comercio').trim();
 
-  if (!codigo || !comercioId) {
+  if (!referencia || !comercioId) {
     return NextResponse.json(
-      { error: 'codigo_pasaporte y comercio_id son obligatorios.' },
+      { error: 'DNI o código de pasaporte y comercio_id son obligatorios.' },
       { status: 400 }
     );
   }
 
-  const { data: pase, error: paseError } = await supabase
-    .from('pases_qr')
-    .select('id, codigo, tipo_pase, activo')
-    .eq('codigo', codigo)
-    .maybeSingle();
-
+  const { data: pase, error: paseError } = await buscarPase(supabase, referencia);
   if (paseError) {
     return NextResponse.json({ error: paseError.message }, { status: 500 });
   }
 
   if (!pase) {
     return NextResponse.json(
-      { error: `El pasaporte ${codigo} no existe.` },
+      { error: `No existe pasaporte asociado a "${referencia}".` },
       { status: 404 }
     );
   }
 
   if (!pase.activo) {
     return NextResponse.json(
-      { error: `El pasaporte ${codigo} está inactivo.` },
+      { error: `El pasaporte ${pase.codigo} está inactivo.` },
       { status: 409 }
     );
   }
@@ -135,7 +140,7 @@ export async function POST(req: NextRequest) {
   const { data: canje, error: insertError } = await supabase
     .from('canjes')
     .insert({
-      codigo_pasaporte: codigo,
+      codigo_pasaporte: pase.codigo,
       comercio_id: comercioId,
       detalle,
       validado_por: validadoPor,
@@ -149,7 +154,7 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json({
     ok: true,
-    mensaje: `Redención registrada para ${codigo}.`,
+    mensaje: `Redención registrada (${pase.codigo}).`,
     canje,
   });
 }
