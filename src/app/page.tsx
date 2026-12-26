@@ -1,7 +1,6 @@
 import Link from 'next/link';
+import { connection } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-
-export const dynamic = 'force-dynamic';
 
 type Comercio = {
   id: string;
@@ -25,6 +24,7 @@ export default async function HomePage({
 }: {
   searchParams: Promise<{ rubro?: string }>;
 }) {
+  await connection();
   const { rubro = 'todos' } = await searchParams;
 
   const supabase = createClient(
