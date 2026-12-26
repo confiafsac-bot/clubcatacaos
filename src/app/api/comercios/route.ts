@@ -14,10 +14,14 @@ type ComercioBody = {
   rubro?: string;
   whatsapp?: string;
   precio_referencia?: string;
+  direccion?: string | null;
+  descripcion?: string | null;
+  logo_url?: string | null;
+  fotos_urls?: string[] | null;
   referido_por?: string | null;
 };
 
-function getSupabaseAdmin(): SupabaseClient | null {
+function getSupabaseClient(): SupabaseClient | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const key =
     process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
@@ -30,15 +34,27 @@ function getSupabaseAdmin(): SupabaseClient | null {
   });
 }
 
+function getSupabaseAdmin(): SupabaseClient | null {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (!url || !serviceKey) return null;
+
+  return createClient(url, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
 export async function GET() {
-  const supabase = getSupabaseAdmin();
+  const supabase = getSupabaseClient();
   if (!supabase) {
     return NextResponse.json({ comercios: [] });
   }
 
   const { data, error } = await supabase
     .from('comercios')
-    .select('id, nombre, rubro, whatsapp, precio_referencia, verificado, estado_pago')
+    .select(
+      'id, nombre, rubro, whatsapp, precio_referencia, direccion, descripcion, logo_url, fotos_urls, verificado, estado_pago, creado_en'
+    )
     .order('nombre', { ascending: true });
 
   if (error) {
@@ -52,10 +68,8 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-
-  if (!url || !serviceKey) {
+  const supabaseAdmin = getSupabaseAdmin();
+  if (!supabaseAdmin) {
     return NextResponse.json(
       { error: 'Falta configurar SUPABASE_SERVICE_ROLE_KEY en el servidor.' },
       { status: 500 }
@@ -73,6 +87,14 @@ export async function POST(req: NextRequest) {
   const rubro = (body.rubro || 'otro').trim().toLowerCase();
   const whatsapp = (body.whatsapp || '').trim() || null;
   const precioReferencia = (body.precio_referencia || '').trim() || null;
+  const direccion = (body.direccion || '').trim() || null;
+  const descripcion = (body.descripcion || '').trim() || null;
+  const logoUrl = (body.logo_url || '').trim() || null;
+  const fotosUrls = Array.isArray(body.fotos_urls)
+    ? body.fotos_urls
+        .filter((u): u is string => typeof u === 'string' && u.trim().length > 0)
+        .map((u) => u.trim())
+    : [];
   const referidoPor = body.referido_por?.trim() || null;
 
   if (!nombre) {
@@ -84,14 +106,13 @@ export async function POST(req: NextRequest) {
 
   if (!RUBROS_PERMITIDOS.has(rubro)) {
     return NextResponse.json(
-      { error: 'Rubro no válido. Usa: picanteria, artesania, hospedaje, tour u otro.' },
+      {
+        error:
+          'Rubro no válido. Usa: picanteria, artesania, hospedaje, tour u otro.',
+      },
       { status: 400 }
     );
   }
-
-  const supabaseAdmin = createClient(url, serviceKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
 
   const { data, error } = await supabaseAdmin
     .from('comercios')
@@ -100,11 +121,17 @@ export async function POST(req: NextRequest) {
       rubro,
       whatsapp,
       precio_referencia: precioReferencia,
+      direccion,
+      descripcion,
+      logo_url: logoUrl,
+      fotos_urls: fotosUrls,
       referido_por: referidoPor,
       verificado: false,
       estado_pago: 'pendiente_conciliacion',
     })
-    .select('id, nombre, rubro, verificado, estado_pago, creado_en')
+    .select(
+      'id, nombre, rubro, whatsapp, precio_referencia, direccion, descripcion, logo_url, fotos_urls, verificado, estado_pago, creado_en'
+    )
     .single();
 
   if (error) {
