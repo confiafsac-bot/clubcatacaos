@@ -1,8 +1,6 @@
 import Link from 'next/link';
 import { createClient } from '@supabase/supabase-js';
 
-export const dynamic = 'force-dynamic';
-
 type PaseRecord = {
   id: string;
   codigo: string;
