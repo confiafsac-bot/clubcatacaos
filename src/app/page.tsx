@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import { DirectorioClient, type ComercioItem } from '@/components/DirectorioClient';
 
@@ -47,7 +48,29 @@ async function cargarComercios(): Promise<ComercioItem[]> {
   }
 }
 
-export default async function HomePage() {
+async function DirectorioData() {
   const comercios = await cargarComercios();
   return <DirectorioClient comercios={comercios} />;
+}
+
+function DirectorioFallback() {
+  return (
+    <main className="mx-auto max-w-xl px-4 pt-5 space-y-4">
+      <div className="h-12 w-2/3 rounded-2xl bg-slate-900 animate-pulse" />
+      <div className="h-11 w-full rounded-2xl bg-slate-900 animate-pulse" />
+      <div className="h-36 w-full rounded-3xl bg-slate-900 animate-pulse" />
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="h-56 rounded-2xl bg-slate-900 animate-pulse" />
+        <div className="h-56 rounded-2xl bg-slate-900 animate-pulse" />
+      </div>
+    </main>
+  );
+}
+
+export default function HomePage() {
+  return (
+    <Suspense fallback={<DirectorioFallback />}>
+      <DirectorioData />
+    </Suspense>
+  );
 }
