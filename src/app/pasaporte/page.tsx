@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import Link from 'next/link';
 import { createClient } from '@supabase/supabase-js';
 
@@ -33,7 +34,7 @@ async function obtenerPase(codigo: string): Promise<PaseRecord | null> {
   }
 }
 
-export default async function PasaportePage({
+async function PasaporteContenido({
   searchParams,
 }: {
   searchParams: Promise<{ codigo?: string }>;
@@ -107,5 +108,26 @@ export default async function PasaportePage({
         </div>
       </section>
     </main>
+  );
+}
+
+function PasaporteFallback() {
+  return (
+    <main className="mx-auto max-w-md px-4 pt-5 space-y-4">
+      <div className="h-14 w-full rounded-2xl bg-slate-900 animate-pulse" />
+      <div className="h-96 w-full rounded-3xl bg-slate-900 animate-pulse" />
+    </main>
+  );
+}
+
+export default function PasaportePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ codigo?: string }>;
+}) {
+  return (
+    <Suspense fallback={<PasaporteFallback />}>
+      <PasaporteContenido searchParams={searchParams} />
+    </Suspense>
   );
 }
