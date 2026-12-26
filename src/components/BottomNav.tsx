@@ -1,14 +1,19 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
+import { Suspense } from 'react';
 
-export function BottomNav() {
+function BottomNavInner() {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const tab = searchParams.get('tab');
 
   const isHome = pathname === '/';
   const isPassport = pathname.startsWith('/pasaporte');
   const isValidate = pathname.startsWith('/validar');
+  const isScannerTab = isValidate && tab !== 'caja';
+  const isCajaTab = isValidate && tab === 'caja';
 
   return (
     <nav
@@ -33,9 +38,9 @@ export function BottomNav() {
         </Link>
 
         <Link
-          href="/validar"
+          href="/validar?tab=scanner"
           className={`-mt-5 flex flex-col items-center justify-center rounded-2xl px-2 py-2.5 font-bold shadow-lg transition ${
-            isValidate
+            isScannerTab
               ? 'bg-emerald-400 text-slate-950'
               : 'bg-amber-500 text-slate-950 hover:bg-amber-400'
           }`}
@@ -53,12 +58,22 @@ export function BottomNav() {
         </Link>
 
         <Link
-          href="/validar"
-          className="flex flex-col items-center gap-1 rounded-xl py-1.5 text-slate-400 hover:text-slate-200 transition"
+          href="/validar?tab=caja"
+          className={`flex flex-col items-center gap-1 rounded-xl py-1.5 transition ${
+            isCajaTab ? 'text-emerald-400 font-semibold' : 'text-slate-400 hover:text-slate-200'
+          }`}
         >
           <span>Caja</span>
         </Link>
       </div>
     </nav>
+  );
+}
+
+export function BottomNav() {
+  return (
+    <Suspense fallback={null}>
+      <BottomNavInner />
+    </Suspense>
   );
 }
