@@ -5,9 +5,9 @@ import { createClient } from '@supabase/supabase-js';
 type PaseRecord = {
   id: string;
   codigo: string;
-  estado: string;
-  vence_el: string | null;
-  titular?: string | null;
+  tipo_pase: string;
+  activo: boolean | null;
+  creado_en: string | null;
 };
 
 async function obtenerPase(codigo: string): Promise<PaseRecord | null> {
@@ -22,9 +22,10 @@ async function obtenerPase(codigo: string): Promise<PaseRecord | null> {
     const supabase = createClient(url, key, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
+
     const { data } = await supabase
       .from('pases_qr')
-      .select('id, codigo, estado, vence_el')
+      .select('id, codigo, tipo_pase, activo, creado_en')
       .eq('codigo', codigo)
       .maybeSingle();
 
@@ -43,7 +44,8 @@ async function PasaporteContenido({
   const codigo = (params.codigo || 'CC-2026-8841').trim().toUpperCase();
   const pase = await obtenerPase(codigo);
 
-  const estado = pase?.estado ?? 'activo';
+  const estaActivo = pase ? Boolean(pase.activo) : true;
+  const tipoPase = pase?.tipo_pase || 'visitante';
   const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(
     `https://clubcatacaos.com/validar?codigo=${codigo}`
   )}`;
@@ -55,8 +57,14 @@ async function PasaporteContenido({
           <p className="text-sm font-bold leading-tight">ClubCatacaos.com</p>
           <p className="text-[11px] text-emerald-100">Catacaos, Piura</p>
         </div>
-        <span className="rounded-full bg-white/15 px-3 py-1 text-[11px] font-bold uppercase">
-          Pasaporte {estado}
+        <span
+          className={`rounded-full px-3 py-1 text-[11px] font-bold uppercase ${
+            estaActivo
+              ? 'bg-white/15 text-white'
+              : 'bg-rose-950/70 text-rose-200 border border-rose-400/40'
+          }`}
+        >
+          {estaActivo ? 'Pasaporte Activo' : 'Pasaporte Inactivo'}
         </span>
       </header>
 
@@ -64,7 +72,9 @@ async function PasaporteContenido({
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
           <div>
             <p className="text-sm font-bold text-white">Hola, Visitante</p>
-            <p className="text-xs font-mono text-emerald-400">ID: {codigo}</p>
+            <p className="text-xs font-mono text-emerald-400">
+              ID: {codigo} · {tipoPase}
+            </p>
           </div>
           <Link
             href={`/validar?codigo=${encodeURIComponent(codigo)}`}

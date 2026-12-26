@@ -8,93 +8,83 @@ type CanjeRequestBody = {
   validado_por?: string;
 };
 
-function getAdminSupabase(): SupabaseClient | null {
+function getSupabaseAdmin(): SupabaseClient | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
 
-  if (!url || !serviceRoleKey) {
-    return null;
-  }
+  if (!url || !serviceKey) return null;
 
-  return createClient(url, serviceRoleKey, {
-    auth: {
-      persistSession: false,
-      autoRefreshToken: false,
-    },
+  return createClient(url, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
   });
 }
 
-function normalizarCodigo(raw?: string): string {
-  return (raw ?? '').trim().toUpperCase();
-}
-
 export async function GET(req: NextRequest) {
-  const supabase = getAdminSupabase();
-  if (!supabase) {
+  const codigo = (req.nextUrl.searchParams.get('codigo') || '')
+    .trim()
+    .toUpperCase();
+
+  if (!codigo) {
     return NextResponse.json(
-      {
-        error:
-          'Configuración incompleta en el servidor (faltan NEXT_PUBLIC_SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY).',
-      },
-      { status: 500 }
+      { error: 'Falta el parámetro codigo.' },
+      { status: 400 }
     );
   }
 
-  const codigo = normalizarCodigo(req.nextUrl.searchParams.get('codigo') ?? '');
-  if (!codigo) {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) {
     return NextResponse.json(
-      { error: 'Debe indicar el parámetro ?codigo= del pasaporte.' },
-      { status: 400 }
+      { error: 'Falta configurar SUPABASE_SERVICE_ROLE_KEY en el servidor.' },
+      { status: 500 }
     );
   }
 
   const { data: pase, error: paseError } = await supabase
     .from('pases_qr')
-    .select('id, codigo, estado, vence_el, afiliacion_id, comercio_id')
+    .select('id, codigo, tipo_pase, activo, creado_en')
     .eq('codigo', codigo)
     .maybeSingle();
 
   if (paseError) {
-    return NextResponse.json(
-      { error: 'No se pudo consultar el pasaporte.', detalle: paseError.message },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: paseError.message }, { status: 500 });
   }
 
   if (!pase) {
     return NextResponse.json(
-      { error: 'Pasaporte QR no encontrado.' },
+      { encontrado: false, codigo, canjes: [] },
       { status: 404 }
     );
   }
 
   const { data: canjes, error: canjesError } = await supabase
     .from('canjes')
-    .select('id, pase_id, comercio_id, detalle, validado_por, creado_en')
-    .eq('pase_id', pase.id)
-    .order('creado_en', { ascending: false });
+    .select('id, detalle, validado_por, creado_en')
+    .eq('codigo_pasaporte', codigo)
+    .order('creado_en', { ascending: false })
+    .limit(5);
 
   if (canjesError) {
-    return NextResponse.json(
-      { error: 'No se pudo cargar el historial de canjes.', detalle: canjesError.message },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: canjesError.message }, { status: 500 });
   }
 
   return NextResponse.json({
-    pase,
+    encontrado: true,
+    pase: {
+      id: pase.id,
+      codigo: pase.codigo,
+      tipo_pase: pase.tipo_pase,
+      activo: Boolean(pase.activo),
+      creado_en: pase.creado_en,
+    },
     canjes: canjes ?? [],
   });
 }
 
 export async function POST(req: NextRequest) {
-  const supabase = getAdminSupabase();
+  const supabase = getSupabaseAdmin();
   if (!supabase) {
     return NextResponse.json(
-      {
-        error:
-          'Configuración incompleta en el servidor (faltan NEXT_PUBLIC_SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY).',
-      },
+      { error: 'Falta configurar SUPABASE_SERVICE_ROLE_KEY en el servidor.' },
       { status: 500 }
     );
   }
@@ -103,145 +93,63 @@ export async function POST(req: NextRequest) {
   try {
     body = (await req.json()) as CanjeRequestBody;
   } catch {
+    return NextResponse.json({ error: 'JSON inválido.' }, { status: 400 });
+  }
+
+  const codigo = (body.codigo_pasaporte || '').trim().toUpperCase();
+  const comercioId = (body.comercio_id || '').trim();
+  const detalle = (body.detalle || 'Redención en caja').trim();
+  const validadoPor = (body.validado_por || 'caja_comercio').trim();
+
+  if (!codigo || !comercioId) {
     return NextResponse.json(
-      { error: 'JSON inválido en la solicitud.' },
+      { error: 'codigo_pasaporte y comercio_id son obligatorios.' },
       { status: 400 }
     );
   }
 
-  const codigoPasaporte = normalizarCodigo(body.codigo_pasaporte);
-  const comercioId = (body.comercio_id ?? '').trim();
-  const detalle = (body.detalle ?? 'Canje de beneficio ClubCatacaos').trim();
-  const validadoPor = (body.validado_por ?? 'caja_comercio').trim();
-
-  if (!codigoPasaporte) {
-    return NextResponse.json(
-      { error: 'El código de pasaporte es obligatorio.' },
-      { status: 400 }
-    );
-  }
-
-  if (!comercioId) {
-    return NextResponse.json(
-      { error: 'El comercio_id es obligatorio para validar el canje.' },
-      { status: 400 }
-    );
-  }
-
-  // 1. Verificar comercio activo y conciliado
-  const { data: comercio, error: comercioError } = await supabase
-    .from('comercios')
-    .select('id, nombre, verificado, estado_pago')
-    .eq('id', comercioId)
-    .maybeSingle();
-
-  if (comercioError) {
-    return NextResponse.json(
-      { error: 'Error al verificar el comercio.', detalle: comercioError.message },
-      { status: 500 }
-    );
-  }
-
-  if (!comercio || !comercio.verificado || comercio.estado_pago === 'suspendido') {
-    return NextResponse.json(
-      { error: 'El comercio no está verificado o se encuentra suspendido.' },
-      { status: 403 }
-    );
-  }
-
-  // 2. Buscar el pasaporte QR
   const { data: pase, error: paseError } = await supabase
     .from('pases_qr')
-    .select('id, codigo, estado, vence_el, afiliacion_id')
-    .eq('codigo', codigoPasaporte)
+    .select('id, codigo, tipo_pase, activo')
+    .eq('codigo', codigo)
     .maybeSingle();
 
   if (paseError) {
-    return NextResponse.json(
-      { error: 'Error al consultar el pasaporte QR.', detalle: paseError.message },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: paseError.message }, { status: 500 });
   }
 
   if (!pase) {
     return NextResponse.json(
-      { error: 'Pasaporte QR no existe.' },
+      { error: `El pasaporte ${codigo} no existe.` },
       { status: 404 }
     );
   }
 
-  if (pase.estado !== 'activo') {
+  if (!pase.activo) {
     return NextResponse.json(
-      { error: `El pasaporte está en estado "${pase.estado}" y no puede canjearse.` },
+      { error: `El pasaporte ${codigo} está inactivo.` },
       { status: 409 }
     );
   }
 
-  if (pase.vence_el) {
-    const fechaVencimiento = new Date(pase.vence_el);
-    if (!Number.isNaN(fechaVencimiento.getTime()) && fechaVencimiento.getTime() < Date.now()) {
-      return NextResponse.json(
-        { error: 'El pasaporte QR está vencido.' },
-        { status: 409 }
-      );
-    }
-  }
-
-  // 3. Verificar afiliación mensual conciliada (si existe vínculo)
-  if (pase.afiliacion_id) {
-    const { data: afiliacion, error: afilError } = await supabase
-      .from('afiliaciones_mensuales')
-      .select('id, estado_pago, monto_total, monto_referido, monto_club')
-      .eq('id', pase.afiliacion_id)
-      .maybeSingle();
-
-    if (afilError) {
-      return NextResponse.json(
-        { error: 'Error al verificar la afiliación mensual.', detalle: afilError.message },
-        { status: 500 }
-      );
-    }
-
-    if (afiliacion && afiliacion.estado_pago !== 'conciliado' && afiliacion.estado_pago !== 'activo') {
-      return NextResponse.json(
-        {
-          error:
-            'La afiliación mensual aún no está conciliada. Confirma el depósito antes de canjear.',
-        },
-        { status: 409 }
-      );
-    }
-  }
-
-  // 4. Registrar el canje en la tabla `canjes`
-  const { data: canjeCreado, error: insertError } = await supabase
+  const { data: canje, error: insertError } = await supabase
     .from('canjes')
     .insert({
-      pase_id: pase.id,
-      comercio_id: comercio.id,
+      codigo_pasaporte: codigo,
+      comercio_id: comercioId,
       detalle,
       validado_por: validadoPor,
     })
-    .select('id, pase_id, comercio_id, detalle, validado_por, creado_en')
+    .select('id, detalle, creado_en')
     .single();
 
   if (insertError) {
-    return NextResponse.json(
-      { error: 'No se pudo registrar el canje.', detalle: insertError.message },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: insertError.message }, { status: 500 });
   }
 
-  return NextResponse.json(
-    {
-      ok: true,
-      mensaje: `Canje validado en ${comercio.nombre}.`,
-      canje: canjeCreado,
-      pasaporte: {
-        codigo: pase.codigo,
-        estado: pase.estado,
-      },
-    },
-    { status: 201 }
-  );
+  return NextResponse.json({
+    ok: true,
+    mensaje: `Redención registrada para ${codigo}.`,
+    canje,
+  });
 }
