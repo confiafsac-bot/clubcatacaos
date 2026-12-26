@@ -1,239 +1,198 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { createClient } from '@supabase/supabase-js';
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-);
-
-type ComercioOption = {
-  id: string;
-  nombre: string;
-  rubro: string;
-  estado_pago: string;
-};
-
-type PaseValidado = {
-  id: string;
-  codigo: string;
-  tipo_pase: string;
-  activo: boolean;
+type CanjeResponse = {
+  ok?: boolean;
+  error?: string;
+  mensaje?: string;
+  canje?: {
+    id: string;
+    creado_en: string;
+    detalle: string;
+  };
 };
 
 export default function ValidarPage() {
-  const [comercios, setComercios] = useState<ComercioOption[]>([]);
-  const [comercioId, setComercioId] = useState<string>('');
-  const [codigoQr, setCodigoQr] = useState<string>('');
-  const [pase, setPase] = useState<PaseValidado | null>(null);
-  const [montoConsumo, setMontoConsumo] = useState<string>('');
-  const [beneficio, setBeneficio] = useState<string>('10% descuento en carta');
-  const [mensaje, setMensaje] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [cargando, setCargando] = useState(false);
+  const [codigoPasaporte, setCodigoPasaporte] = useState('CC-2026-8841');
+  const [comercioId, setComercioId] = useState('');
+  const [monto, setMonto] = useState<number>(45);
+  const [aplicarDescuento, setAplicarDescuento] = useState(true);
+  const [validadoPor, setValidadoPor] = useState('caja_comercio');
+  const [loading, setLoading] = useState(false);
+  const [resultado, setResultado] = useState<CanjeResponse | null>(null);
+  const [redencionesMes, setRedencionesMes] = useState(142);
 
   useEffect(() => {
-    async function cargarComercios() {
-      const { data, error: err } = await supabase
-        .from('comercios')
-        .select('id, nombre, rubro, estado_pago')
-        .order('nombre', { ascending: true });
-
-      if (!err && data) {
-        setComercios(data);
-        if (data.length > 0) setComercioId(data[0].id);
-      }
-    }
-    cargarComercios();
+    const params = new URLSearchParams(window.location.search);
+    const cod = params.get('codigo');
+    const com = params.get('comercio');
+    if (cod) setCodigoPasaporte(cod.toUpperCase());
+    if (com) setComercioId(com);
   }, []);
 
-  async function buscarPase(e: React.FormEvent) {
+  const montoFinal = aplicarDescuento ? +(monto * 0.9).toFixed(2) : monto;
+
+  async function registrarRedencion(e: React.FormEvent) {
     e.preventDefault();
-    setMensaje(null);
-    setError(null);
-    setPase(null);
+    setLoading(true);
+    setResultado(null);
 
-    const limpio = codigoQr.trim().toUpperCase();
-    if (!limpio) {
-      setError('Ingresa o escanea un código QR.');
-      return;
-    }
+    try {
+      const res = await fetch('/api/canjes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          codigo_pasaporte: codigoPasaporte,
+          comercio_id: comercioId,
+          detalle: `Consumo S/ ${monto.toFixed(2)} · Final S/ ${montoFinal.toFixed(2)}${
+            aplicarDescuento ? ' (10% Club)' : ''
+          }`,
+          validado_por: validadoPor,
+        }),
+      });
 
-    setCargando(true);
-    const { data, error: err } = await supabase
-      .from('pases_qr')
-      .select('id, codigo, tipo_pase, activo')
-      .eq('codigo', limpio)
-      .maybeSingle();
-    setCargando(false);
-
-    if (err) {
-      setError('Error al consultar el pase en Supabase.');
-      return;
+      const data = (await res.json()) as CanjeResponse;
+      setResultado(data);
+      if (res.ok && data.ok) {
+        setRedencionesMes((prev) => prev + 1);
+      }
+    } catch {
+      setResultado({ error: 'Error de red al contactar /api/canjes.' });
+    } finally {
+      setLoading(false);
     }
-    if (!data) {
-      setError('No existe un pase con ese código.');
-      return;
-    }
-    if (!data.activo) {
-      setError('Este pase está inactivo o vencido.');
-      return;
-    }
-
-    setPase(data);
   }
-
-  async function registrarCanje(e: React.FormEvent) {
-    e.preventDefault();
-    if (!pase || !comercioId) return;
-
-    setMensaje(null);
-    setError(null);
-    setCargando(true);
-
-    const montoNum = montoConsumo ? Number(montoConsumo) : null;
-
-    const { error: err } = await supabase.from('canjes').insert({
-      pase_id: pase.id,
-      comercio_id: comercioId,
-      monto_consumo: Number.isFinite(montoNum) ? montoNum : null,
-      beneficio_aplicado: beneficio.trim() || 'Beneficio ClubCatacaos',
-    });
-
-    setCargando(false);
-
-    if (err) {
-      setError('No se pudo registrar el canje. Revisa permisos RLS en Supabase.');
-      return;
-    }
-
-    setMensaje(`Canje registrado para ${pase.codigo}.`);
-    setCodigoQr('');
-    setMontoConsumo('');
-    setPase(null);
-  }
-
-  const comercioSeleccionado = comercios.find((c) => c.id === comercioId);
 
   return (
-    <main className="mx-auto max-w-md space-y-6 p-4 text-slate-100">
-      <header className="space-y-1">
-        <p className="text-xs uppercase tracking-wider text-amber-400">
-          ClubCatacaos · Caja
-        </p>
-        <h1 className="text-2xl font-bold">Validar Pase QR</h1>
-        <p className="text-sm text-slate-400">
-          Verifica el código del visitante y guarda el consumo en un toque.
-        </p>
+    <main className="mx-auto max-w-md px-4 pt-5 space-y-4">
+      <header className="flex items-center justify-between">
+        <div>
+          <h1 className="text-lg font-bold text-white">Validar Visitante</h1>
+          <p className="text-xs text-slate-400">Escanea el pase Identicard y registra la visita</p>
+        </div>
+        <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-[11px] font-semibold text-emerald-300">
+          Modo Comercio · Verificado
+        </span>
       </header>
 
-      <section className="space-y-2 rounded-xl border border-slate-800 bg-slate-900 p-4">
-        <label className="block text-xs text-slate-400" htmlFor="comercio">
-          Comercio que valida
-        </label>
-        <select
-          id="comercio"
-          value={comercioId}
-          onChange={(e) => setComercioId(e.target.value)}
-          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
-        >
-          {comercios.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.nombre} ({c.rubro})
-            </option>
-          ))}
-        </select>
-        {comercioSeleccionado && comercioSeleccionado.estado_pago !== 'activo' && (
-          <p className="text-xs text-amber-400">
-            Estado actual: {comercioSeleccionado.estado_pago}. Verifica conciliación de S/ 20.
-          </p>
-        )}
-      </section>
-
       <form
-        onSubmit={buscarPase}
-        className="space-y-3 rounded-xl border border-slate-800 bg-slate-900 p-4"
+        onSubmit={registrarRedencion}
+        className="rounded-3xl border border-slate-800 bg-[#101926] p-4 space-y-4"
       >
-        <label className="block text-xs text-slate-400" htmlFor="codigo">
-          Código QR del visitante
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label className="block text-[11px] uppercase tracking-wider text-slate-400 mb-1">
+              Código Pasaporte
+            </label>
+            <input
+              value={codigoPasaporte}
+              onChange={(e) => setCodigoPasaporte(e.target.value.toUpperCase())}
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono text-white"
+              required
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] uppercase tracking-wider text-slate-400 mb-1">
+              Comercio ID (UUID)
+            </label>
+            <input
+              value={comercioId}
+              onChange={(e) => setComercioId(e.target.value)}
+              placeholder="UUID en Supabase"
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              required
+            />
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-emerald-500/40 bg-slate-950/80 p-4 space-y-2">
+          <div className="flex items-center justify-between text-xs text-slate-400">
+            <span>Monto del consumo (S/)</span>
+            <span className="text-emerald-400 font-semibold">Final: S/ {montoFinal.toFixed(2)}</span>
+          </div>
+          <input
+            type="number"
+            min={1}
+            step="0.5"
+            value={monto}
+            onChange={(e) => setMonto(Number(e.target.value) || 0)}
+            className="w-full rounded-xl border border-slate-800 bg-[#101926] px-3 py-2.5 text-2xl font-bold text-white"
+          />
+          <div className="flex flex-wrap gap-2 pt-1">
+            {[10, 20, 50].map((add) => (
+              <button
+                key={add}
+                type="button"
+                onClick={() => setMonto((m) => m + add)}
+                className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-slate-200 hover:border-emerald-400"
+              >
+                +S/. {add}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setMonto(15)}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-slate-200 hover:border-emerald-400"
+            >
+              Menú S/. 15
+            </button>
+          </div>
+        </div>
+
+        <label className="flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-950/60 px-4 py-3 text-xs text-slate-200 cursor-pointer">
+          <span>Aplicar Beneficio Club (10% Desc.)</span>
+          <input
+            type="checkbox"
+            checked={aplicarDescuento}
+            onChange={(e) => setAplicarDescuento(e.target.checked)}
+            className="h-4 w-4 accent-emerald-400"
+          />
         </label>
-        <input
-          id="codigo"
-          value={codigoQr}
-          onChange={(e) => setCodigoQr(e.target.value)}
-          placeholder="Ej. CC-2026-8841"
-          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-base uppercase"
-        />
+
+        <div>
+          <label className="block text-[11px] uppercase tracking-wider text-slate-400 mb-1">
+            Operador / Caja
+          </label>
+          <input
+            value={validadoPor}
+            onChange={(e) => setValidadoPor(e.target.value)}
+            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+          />
+        </div>
+
         <button
           type="submit"
-          disabled={cargando}
-          className="w-full rounded-lg bg-emerald-500 py-2.5 font-semibold text-slate-950 disabled:opacity-50"
+          disabled={loading}
+          className="w-full rounded-2xl bg-emerald-400 py-3.5 text-sm font-extrabold text-slate-950 hover:bg-emerald-300 disabled:opacity-60 transition"
         >
-          {cargando ? 'Consultando...' : 'Verificar pase'}
+          {loading ? 'Validando...' : 'REGISTRAR REDENCIÓN'}
         </button>
+
+        {resultado?.ok && (
+          <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-4 py-3 text-xs text-emerald-200">
+            {resultado.mensaje ?? 'Canje registrado correctamente.'}
+          </div>
+        )}
+        {resultado?.error && (
+          <div className="rounded-xl border border-rose-500/40 bg-rose-950/40 px-4 py-3 text-xs text-rose-200">
+            {resultado.error}
+          </div>
+        )}
       </form>
 
-      {error && (
-        <div className="rounded-lg border border-red-500/40 bg-red-950/50 p-3 text-sm text-red-200">
-          {error}
+      <section className="grid grid-cols-2 gap-3">
+        <div className="rounded-2xl border border-slate-800 bg-[#101926] p-4">
+          <p className="text-xs text-slate-400">Redenciones del Mes</p>
+          <p className="mt-1 text-2xl font-bold text-white">{redencionesMes}</p>
+          <p className="text-[11px] text-emerald-400">+18% vs mes anterior</p>
         </div>
-      )}
-
-      {mensaje && (
-        <div className="rounded-lg border border-emerald-500/40 bg-emerald-950/50 p-3 text-sm text-emerald-200">
-          {mensaje}
+        <div className="rounded-2xl border border-slate-800 bg-[#101926] p-4">
+          <p className="text-xs text-slate-400">Referidos (1 Nivel)</p>
+          <p className="mt-1 text-2xl font-bold text-white">S/. 180.00</p>
+          <p className="text-[11px] text-slate-400">6 locales afiliados</p>
         </div>
-      )}
-
-      {pase && (
-        <form
-          onSubmit={registrarCanje}
-          className="space-y-3 rounded-xl border border-emerald-500/40 bg-slate-900 p-4"
-        >
-          <div className="flex items-center justify-between">
-            <span className="font-mono text-sm text-emerald-300">{pase.codigo}</span>
-            <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-xs text-emerald-300">
-              {pase.tipo_pase}
-            </span>
-          </div>
-
-          <div>
-            <label className="block text-xs text-slate-400" htmlFor="monto">
-              Monto de consumo (S/.)
-            </label>
-            <input
-              id="monto"
-              type="number"
-              step="0.01"
-              value={montoConsumo}
-              onChange={(e) => setMontoConsumo(e.target.value)}
-              placeholder="45.00"
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs text-slate-400" htmlFor="beneficio">
-              Beneficio aplicado
-            </label>
-            <input
-              id="beneficio"
-              value={beneficio}
-              onChange={(e) => setBeneficio(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={cargando}
-            className="w-full rounded-lg bg-amber-400 py-2.5 font-semibold text-slate-950 disabled:opacity-50"
-          >
-            {cargando ? 'Guardando...' : 'Registrar canje'}
-          </button>
-        </form>
-      )}
+      </section>
     </main>
   );
 }

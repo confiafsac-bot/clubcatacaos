@@ -1,183 +1,113 @@
-'use client';
+import Link from 'next/link';
+import { createClient } from '@supabase/supabase-js';
 
-import { Suspense, useEffect, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
-import { supabase } from '@/lib/supabase';
+export const dynamic = 'force-dynamic';
 
-type PaseData = {
+type PaseRecord = {
   id: string;
   codigo: string;
-  tipo_pase: string;
-  activo: boolean;
+  estado: string;
+  vence_el: string | null;
+  titular?: string | null;
 };
 
-type ComercioVerificado = {
-  id: string;
-  nombre: string;
-  rubro: string;
-  precio_referencia: string | null;
-  estado_pago: string;
-};
+async function obtenerPase(codigo: string): Promise<PaseRecord | null> {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  const key =
+    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
 
-function PasaporteContenido() {
-  const searchParams = useSearchParams();
-  const codigoInicial = (searchParams.get('codigo') || '').trim().toUpperCase();
+  if (!url || !key) return null;
 
-  const [codigo, setCodigo] = useState(codigoInicial);
-  const [pase, setPase] = useState<PaseData | null>(null);
-  const [comercios, setComercios] = useState<ComercioVerificado[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [cargando, setCargando] = useState(false);
-
-  async function consultarPase(valor: string) {
-    const limpio = valor.trim().toUpperCase();
-    setError(null);
-    setPase(null);
-
-    if (!limpio) {
-      setError('Ingresa el código de tu pase QR.');
-      return;
-    }
-
-    setCargando(true);
-    const { data, error: err } = await supabase
+  try {
+    const supabase = createClient(url, key, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { data } = await supabase
       .from('pases_qr')
-      .select('id, codigo, tipo_pase, activo')
-      .eq('codigo', limpio)
+      .select('id, codigo, estado, vence_el')
+      .eq('codigo', codigo)
       .maybeSingle();
-    setCargando(false);
 
-    if (err) {
-      setError('No se pudo consultar el pase.');
-      return;
-    }
-    if (!data) {
-      setError('Código no encontrado.');
-      return;
-    }
-    setPase(data);
+    return (data as PaseRecord | null) ?? null;
+  } catch {
+    return null;
   }
+}
 
-  useEffect(() => {
-    async function cargarComercios() {
-      const { data } = await supabase
-        .from('comercios')
-        .select('id, nombre, rubro, precio_referencia, estado_pago')
-        .eq('verificado', true)
-        .neq('estado_pago', 'suspendido')
-        .order('nombre', { ascending: true });
+export default async function PasaportePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ codigo?: string }>;
+}) {
+  const params = await searchParams;
+  const codigo = (params.codigo || 'CC-2026-8841').trim().toUpperCase();
+  const pase = await obtenerPase(codigo);
 
-      if (data) setComercios(data);
-    }
-
-    cargarComercios();
-    if (codigoInicial) {
-      consultarPase(codigoInicial);
-    }
-  }, [codigoInicial]);
-
-  const qrUrl = pase
-    ? `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(
-        pase.codigo
-      )}`
-    : null;
+  const estado = pase?.estado ?? 'activo';
+  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(
+    `https://clubcatacaos.com/validar?codigo=${codigo}`
+  )}`;
 
   return (
-    <main className="mx-auto max-w-md space-y-6 p-4 text-slate-100">
-      <header className="space-y-1">
-        <p className="text-xs uppercase tracking-wider text-amber-400">
-          ClubCatacaos.com · Identicard
-        </p>
-        <h1 className="text-2xl font-bold">Mi Pasaporte QR</h1>
-        <p className="text-sm text-slate-400">
-          Muestra este código en caja para validar beneficios en locales verificados.
-        </p>
+    <main className="mx-auto max-w-md px-4 pt-5 space-y-4">
+      <header className="flex items-center justify-between rounded-2xl bg-[#0b8064] px-4 py-3 text-white">
+        <div>
+          <p className="text-sm font-bold leading-tight">ClubCatacaos.com</p>
+          <p className="text-[11px] text-emerald-100">Catacaos, Piura</p>
+        </div>
+        <span className="rounded-full bg-white/15 px-3 py-1 text-[11px] font-bold uppercase">
+          Pasaporte {estado}
+        </span>
       </header>
 
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          consultarPase(codigo);
-        }}
-        className="flex gap-2"
-      >
-        <input
-          value={codigo}
-          onChange={(e) => setCodigo(e.target.value)}
-          placeholder="CC-2026-8841"
-          className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm uppercase"
-        />
-        <button
-          type="submit"
-          disabled={cargando}
-          className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50"
-        >
-          {cargando ? '...' : 'Ver'}
-        </button>
-      </form>
-
-      {error && (
-        <div className="rounded-lg border border-red-500/40 bg-red-950/50 p-3 text-sm text-red-200">
-          {error}
-        </div>
-      )}
-
-      {pase && (
-        <section className="space-y-4 rounded-2xl border border-emerald-500/40 bg-slate-900 p-5 text-center">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-mono text-emerald-300">{pase.codigo}</span>
-            <span
-              className={`rounded px-2 py-0.5 font-medium ${
-                pase.activo
-                  ? 'bg-emerald-500/20 text-emerald-300'
-                  : 'bg-red-500/20 text-red-300'
-              }`}
-            >
-              {pase.activo ? 'ACTIVO' : 'INACTIVO'}
-            </span>
+      <section className="rounded-3xl border border-slate-800 bg-[#101926] p-4 space-y-4">
+        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div>
+            <p className="text-sm font-bold text-white">Hola, Visitante</p>
+            <p className="text-xs font-mono text-emerald-400">ID: {codigo}</p>
           </div>
+          <Link
+            href={`/validar?codigo=${encodeURIComponent(codigo)}`}
+            className="rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+          >
+            Validar en caja
+          </Link>
+        </div>
 
-          {qrUrl && (
-            <div className="mx-auto w-fit rounded-xl bg-white p-3">
-              <img src={qrUrl} alt={`QR ${pase.codigo}`} className="h-48 w-48" />
-            </div>
-          )}
+        <div className="rounded-2xl bg-gradient-to-br from-[#0b8064] to-[#063f33] p-5 text-center space-y-3 qr-grid-pattern">
+          <p className="text-xs font-bold tracking-widest uppercase text-emerald-100">
+            Identicard · Pasaporte Catacaos
+          </p>
+          <div className="mx-auto w-fit rounded-2xl bg-white p-3 shadow-md">
+            <img src={qrUrl} alt={`QR ${codigo}`} className="h-44 w-44" />
+          </div>
+          <p className="text-[11px] uppercase tracking-wider text-emerald-100">
+            Escanear en caja / negocio · Válido hoy
+          </p>
+        </div>
 
-          <p className="text-xs text-slate-400">Tipo: {pase.tipo_pase}</p>
-        </section>
-      )}
+        <div className="rounded-2xl border border-emerald-500/30 bg-emerald-950/30 px-4 py-3 text-xs text-emerald-200">
+          Beneficio activo: <strong>-10% en Picanterías y Talleres Artesanales</strong>
+        </div>
 
-      <section className="space-y-3">
-        <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-300">
-          Comercios verificados ({comercios.length})
-        </h2>
-        <div className="space-y-2">
-          {comercios.map((c) => (
-            <article
-              key={c.id}
-              className="rounded-xl border border-slate-800 bg-slate-900 p-3"
-            >
-              <div className="flex items-center justify-between">
-                <h3 className="font-semibold text-white">{c.nombre}</h3>
-                <span className="text-xs uppercase text-amber-400">{c.rubro}</span>
-              </div>
-              {c.precio_referencia && (
-                <p className="mt-1 text-xs text-slate-400">
-                  Referencia: {c.precio_referencia}
-                </p>
-              )}
-            </article>
-          ))}
+        <div className="rounded-2xl border border-amber-500/30 bg-amber-950/30 px-4 py-3 text-xs text-amber-100">
+          <strong>Aporte al turismo: S/ 1.00</strong> · Conservación y Ruta Segura Catacaos
+        </div>
+
+        <div className="space-y-2 pt-1">
+          <div className="flex justify-between text-xs text-slate-300">
+            <span className="font-semibold">Ruta Gastronómica &amp; Artesanal</span>
+            <span className="text-emerald-400 font-bold">3 de 5 paradas</span>
+          </div>
+          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+            <div className="h-full w-3/5 rounded-full bg-emerald-400" />
+          </div>
+          <p className="text-[11px] text-slate-400">
+            1. La Chayo · 2. Taller Filigrana · 3. Artesanía Narihualá
+          </p>
         </div>
       </section>
     </main>
-  );
-}
-
-export default function PasaportePage() {
-  return (
-    <Suspense fallback={<div className="p-4 text-slate-400">Cargando pasaporte...</div>}>
-      <PasaporteContenido />
-    </Suspense>
   );
 }
