@@ -1,8 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
-export const runtime = 'nodejs';
-
 type CanjeRequestBody = {
   codigo_pasaporte?: string;
   comercio_id?: string;
