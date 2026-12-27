@@ -1,160 +1,132 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { NextResponse } from "next/server";
+import { createClient } from "@supabase/supabase-js";
 
-type CanjeRequestBody = {
-  codigo_pasaporte?: string;
-  dni?: string;
-  comercio_id?: string;
-  detalle?: string;
-  validado_por?: string;
-};
+const supabase = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.SUPABASE_SERVICE_ROLE_KEY!
+);
 
-function getSupabaseAdmin(): SupabaseClient | null {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  if (!url || !serviceKey) return null;
+export async function GET(req: Request) {
+  const { searchParams } = new URL(req.url);
+  const codigo = searchParams.get("codigo")?.trim().toUpperCase();
+  const comercioId = searchParams.get("comercio_id")?.trim();
 
-  return createClient(url, serviceKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-}
+  // 1) Validación de un pase específico por código QR / Identicard
+  if (codigo) {
+    const { data: pase, error } = await supabase
+      .from("pases_qr")
+      .select("id, codigo, nombre_titular, origen, estado, descuento_pct, created_at")
+      .eq("codigo", codigo)
+      .maybeSingle();
 
-async function buscarPase(supabase: SupabaseClient, consulta: string) {
-  const limpio = consulta.trim();
-  const esDni = /^\d{8}$/.test(limpio);
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+    if (!pase) {
+      return NextResponse.json(
+        { error: "Código Identicard no encontrado." },
+        { status: 404 }
+      );
+    }
 
-  const query = supabase
-    .from('pases_qr')
-    .select('id, codigo, dni, tipo_pase, activo, creado_en');
-
-  const { data, error } = esDni
-    ? await query.eq('dni', limpio).maybeSingle()
-    : await query.eq('codigo', limpio.toUpperCase()).maybeSingle();
-
-  return { data, error };
-}
-
-export async function GET(req: NextRequest) {
-  const consulta = (
-    req.nextUrl.searchParams.get('q') ||
-    req.nextUrl.searchParams.get('codigo') ||
-    ''
-  ).trim();
-
-  if (!consulta) {
-    return NextResponse.json({ error: 'Falta q o codigo.' }, { status: 400 });
+    return NextResponse.json({ pase });
   }
 
-  const supabase = getSupabaseAdmin();
-  if (!supabase) {
-    return NextResponse.json(
-      { error: 'Falta configurar SUPABASE_SERVICE_ROLE_KEY en el servidor.' },
-      { status: 500 }
-    );
+  // 2) Historial + métricas del mes
+  let query = supabase
+    .from("canjes")
+    .select("id, codigo_pase, nombre_titular, monto_bruto, descuento_pct, descuento_monto, monto_neto, created_at")
+    .order("created_at", { ascending: false })
+    .limit(50);
+
+  if (comercioId) {
+    query = query.eq("comercio_id", comercioId);
   }
 
-  const { data: pase, error: paseError } = await buscarPase(supabase, consulta);
-  if (paseError) {
-    return NextResponse.json({ error: paseError.message }, { status: 500 });
+  const { data: historial, error } = await query;
+
+  if (error) {
+    return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
-  if (!pase) {
-    return NextResponse.json(
-      { encontrado: false, consulta, canjes: [] },
-      { status: 404 }
-    );
-  }
-
-  const { data: canjes, error: canjesError } = await supabase
-    .from('canjes')
-    .select('id, detalle, validado_por, creado_en')
-    .eq('codigo_pasaporte', pase.codigo)
-    .order('creado_en', { ascending: false })
-    .limit(5);
-
-  if (canjesError) {
-    return NextResponse.json({ error: canjesError.message }, { status: 500 });
-  }
+  const ahora = new Date();
+  const inicioMes = new Date(ahora.getFullYear(), ahora.getMonth(), 1).toISOString();
+  const redencionesMes = (historial ?? []).filter(
+    (c) => c.created_at >= inicioMes
+  ).length;
 
   return NextResponse.json({
-    encontrado: true,
-    pase: {
-      id: pase.id,
-      codigo: pase.codigo,
-      dni: pase.dni ?? null,
-      tipo_pase: pase.tipo_pase,
-      activo: Boolean(pase.activo),
-      creado_en: pase.creado_en,
+    historial: historial ?? [],
+    kpis: {
+      redencionesMes,
     },
-    canjes: canjes ?? [],
   });
 }
 
-export async function POST(req: NextRequest) {
-  const supabase = getSupabaseAdmin();
-  if (!supabase) {
-    return NextResponse.json(
-      { error: 'Falta configurar SUPABASE_SERVICE_ROLE_KEY en el servidor.' },
-      { status: 500 }
-    );
-  }
-
-  let body: CanjeRequestBody;
+export async function POST(req: Request) {
   try {
-    body = (await req.json()) as CanjeRequestBody;
+    const body = await req.json();
+    const codigo = String(body.codigo ?? "").trim().toUpperCase();
+    const comercioId = body.comercio_id ? String(body.comercio_id) : null;
+    const montoBruto = Number(body.monto_bruto);
+    const aplicarDescuento = Boolean(body.aplicar_descuento);
+
+    if (!codigo || !Number.isFinite(montoBruto) || montoBruto <= 0) {
+      return NextResponse.json(
+        { error: "Código o monto inválido." },
+        { status: 400 }
+      );
+    }
+
+    // Verificar pase en servidor
+    const { data: pase, error: paseError } = await supabase
+      .from("pases_qr")
+      .select("id, codigo, nombre_titular, estado, descuento_pct")
+      .eq("codigo", codigo)
+      .maybeSingle();
+
+    if (paseError || !pase) {
+      return NextResponse.json(
+        { error: "El pase no existe o no pudo verificarse." },
+        { status: 404 }
+      );
+    }
+
+    if (pase.estado !== "activo") {
+      return NextResponse.json(
+        { error: `El pase no está activo (estado: ${pase.estado}).` },
+        { status: 409 }
+      );
+    }
+
+    const descuentoPct = aplicarDescuento ? Number(pase.descuento_pct ?? 10) : 0;
+    const descuentoMonto = Number(((montoBruto * descuentoPct) / 100).toFixed(2));
+    const montoNeto = Number((montoBruto - descuentoMonto).toFixed(2));
+
+    const { data: canje, error: insertError } = await supabase
+      .from("canjes")
+      .insert({
+        pase_id: pase.id,
+        comercio_id: comercioId,
+        codigo_pase: pase.codigo,
+        nombre_titular: pase.nombre_titular,
+        monto_bruto: montoBruto,
+        descuento_pct: descuentoPct,
+        descuento_monto: descuentoMonto,
+        monto_neto: montoNeto,
+      })
+      .select()
+      .single();
+
+    if (insertError) {
+      return NextResponse.json({ error: insertError.message }, { status: 500 });
+    }
+
+    return NextResponse.json({ ok: true, canje }, { status: 201 });
   } catch {
-    return NextResponse.json({ error: 'JSON inválido.' }, { status: 400 });
-  }
-
-  const referencia = (body.codigo_pasaporte || body.dni || '').trim();
-  const comercioId = (body.comercio_id || '').trim();
-  const detalle = (body.detalle || 'Redención en caja').trim();
-  const validadoPor = (body.validado_por || 'caja_comercio').trim();
-
-  if (!referencia || !comercioId) {
     return NextResponse.json(
-      { error: 'DNI o código de pasaporte y comercio_id son obligatorios.' },
+      { error: "No se pudo procesar la redención." },
       { status: 400 }
     );
   }
-
-  const { data: pase, error: paseError } = await buscarPase(supabase, referencia);
-  if (paseError) {
-    return NextResponse.json({ error: paseError.message }, { status: 500 });
-  }
-
-  if (!pase) {
-    return NextResponse.json(
-      { error: `No existe pasaporte asociado a "${referencia}".` },
-      { status: 404 }
-    );
-  }
-
-  if (!pase.activo) {
-    return NextResponse.json(
-      { error: `El pasaporte ${pase.codigo} está inactivo.` },
-      { status: 409 }
-    );
-  }
-
-  const { data: canje, error: insertError } = await supabase
-    .from('canjes')
-    .insert({
-      codigo_pasaporte: pase.codigo,
-      comercio_id: comercioId,
-      detalle,
-      validado_por: validadoPor,
-    })
-    .select('id, detalle, creado_en')
-    .single();
-
-  if (insertError) {
-    return NextResponse.json({ error: insertError.message }, { status: 500 });
-  }
-
-  return NextResponse.json({
-    ok: true,
-    mensaje: `Redención registrada (${pase.codigo}).`,
-    canje,
-  });
 }

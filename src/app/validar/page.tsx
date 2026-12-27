@@ -1,444 +1,342 @@
-'use client';
+"use client";
 
-import { Suspense, useCallback, useEffect, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
-import { QrScannerBox } from '@/components/QrScannerBox';
+import { useEffect, useState } from "react";
 
-type ComercioOption = {
+type Pase = {
   id: string;
-  nombre: string;
-  rubro?: string | null;
+  codigo: string;
+  nombre_titular: string;
+  origen?: string | null;
+  estado: string;
+  descuento_pct?: number | null;
 };
 
-type CanjeItem = {
+type Canje = {
   id: string;
-  detalle: string;
-  validado_por?: string | null;
-  creado_en: string;
+  codigo_pase: string;
+  nombre_titular: string;
+  monto_bruto: number;
+  descuento_pct: number;
+  descuento_monto: number;
+  monto_neto: number;
+  created_at: string;
 };
-
-type PasePreview = {
-  encontrado: boolean;
-  pase?: {
-    id: string;
-    codigo: string;
-    dni?: string | null;
-    tipo_pase: string;
-    activo: boolean;
-    creado_en: string | null;
-  };
-  canjes?: CanjeItem[];
-};
-
-type CanjeResponse = {
-  ok?: boolean;
-  error?: string;
-  mensaje?: string;
-};
-
-function ValidarInner() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const tab = searchParams.get('tab') === 'caja' ? 'caja' : 'scanner';
-
-  const [consultaPase, setConsultaPase] = useState('CC-2026-8841');
-  const [codigoCanonico, setCodigoCanonico] = useState('CC-2026-8841');
-  const [comercios, setComercios] = useState<ComercioOption[]>([]);
-  const [comercioId, setComercioId] = useState('');
-  const [monto, setMonto] = useState<number>(45);
-  const [aplicarDescuento, setAplicarDescuento] = useState(true);
-  const [validadoPor, setValidadoPor] = useState('caja_comercio');
-  const [loading, setLoading] = useState(false);
-  const [consultando, setConsultando] = useState(false);
-  const [preview, setPreview] = useState<PasePreview | null>(null);
-  const [resultado, setResultado] = useState<CanjeResponse | null>(null);
-  const [redencionesMes, setRedencionesMes] = useState(142);
-
-  const consultarPase = useCallback(async (valor: string) => {
-    const limpio = valor.trim();
-    if (!limpio) return;
-
-    setConsultando(true);
-    try {
-      const res = await fetch(`/api/canjes?q=${encodeURIComponent(limpio)}`);
-      const data = (await res.json()) as PasePreview;
-      setPreview(data);
-
-      if (data.encontrado && data.pase?.codigo) {
-        setCodigoCanonico(data.pase.codigo);
-      } else if (!/^\d{8}$/.test(limpio)) {
-        setCodigoCanonico(limpio.toUpperCase());
-      }
-    } catch {
-      setPreview({ encontrado: false });
-    } finally {
-      setConsultando(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    const cod = (searchParams.get('codigo') || 'CC-2026-8841').trim();
-    const com = searchParams.get('comercio');
-    setConsultaPase(cod);
-    setCodigoCanonico(cod.toUpperCase());
-    if (com) setComercioId(com);
-    void consultarPase(cod);
-  }, [searchParams, consultarPase]);
-
-  useEffect(() => {
-    let active = true;
-    fetch('/api/comercios')
-      .then((r) => r.json())
-      .then((d: { comercios?: ComercioOption[] }) => {
-        if (!active || !d.comercios?.length) return;
-        setComercios(d.comercios);
-        setComercioId((prev) => prev || d.comercios![0].id);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const montoFinal = aplicarDescuento ? +(monto * 0.9).toFixed(2) : monto;
-  const paseInactivo = Boolean(preview?.encontrado && preview.pase && !preview.pase.activo);
-
-  function setTab(nextTab: 'scanner' | 'caja') {
-    const params = new URLSearchParams(searchParams.toString());
-    params.set('tab', nextTab);
-    router.replace(`/validar?${params.toString()}`);
-  }
-
-  async function registrarRedencion(e: React.FormEvent) {
-    e.preventDefault();
-    if (paseInactivo) {
-      setResultado({ error: 'Este pasaporte está inactivo y no puede redimirse.' });
-      return;
-    }
-
-    const referencia = (preview?.pase?.codigo || codigoCanonico || consultaPase).trim();
-    if (!referencia || !comercioId) {
-      setResultado({ error: 'Selecciona un comercio y verifica el DNI o código QR.' });
-      return;
-    }
-
-    setLoading(true);
-    setResultado(null);
-
-    try {
-      const res = await fetch('/api/canjes', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          codigo_pasaporte: referencia,
-          comercio_id: comercioId,
-          detalle: `Consumo S/ ${monto.toFixed(2)} · Final S/ ${montoFinal.toFixed(2)}${
-            aplicarDescuento ? ' (10% Club)' : ''
-          }`,
-          validado_por: validadoPor,
-        }),
-      });
-
-      const data = (await res.json()) as CanjeResponse;
-      setResultado(data);
-      if (res.ok && data.ok) {
-        setRedencionesMes((prev) => prev + 1);
-        void consultarPase(referencia);
-      }
-    } catch {
-      setResultado({ error: 'Error de red al contactar /api/canjes.' });
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  return (
-    <main className="mx-auto max-w-md px-4 pt-5 pb-24 space-y-4">
-      <header className="flex items-center justify-between">
-        <div>
-          <h1 className="text-lg font-bold text-white">
-            {tab === 'scanner' ? 'Escáner QR' : 'Caja y Redención'}
-          </h1>
-          <p className="text-xs text-slate-400">Modo Comercio · Catacaos</p>
-        </div>
-        <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-[11px] font-semibold text-emerald-300">
-          Verificado
-        </span>
-      </header>
-
-      <div className="grid grid-cols-2 gap-2 rounded-2xl border border-slate-800 bg-[#101926] p-1">
-        <button
-          type="button"
-          onClick={() => setTab('scanner')}
-          className={`rounded-xl py-2 text-xs font-bold transition ${
-            tab === 'scanner'
-              ? 'bg-emerald-400 text-slate-950'
-              : 'text-slate-300 hover:text-white'
-          }`}
-        >
-          Escáner QR
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('caja')}
-          className={`rounded-xl py-2 text-xs font-bold transition ${
-            tab === 'caja'
-              ? 'bg-amber-400 text-slate-950'
-              : 'text-slate-300 hover:text-white'
-          }`}
-        >
-          Caja / Cobro
-        </button>
-      </div>
-
-      {tab === 'scanner' ? (
-        <section className="space-y-4">
-          <QrScannerBox
-            onDetected={(cod) => {
-              const limpio = cod.trim().toUpperCase();
-              setConsultaPase(limpio);
-              setCodigoCanonico(limpio);
-              void consultarPase(limpio);
-              setTab('caja');
-            }}
-          />
-
-          <div className="rounded-2xl border border-slate-800 bg-[#101926] p-4 space-y-3">
-            <label className="block text-[11px] uppercase tracking-wider text-slate-400">
-              DNI (8 dígitos) o Código QR
-            </label>
-            <div className="flex gap-2">
-              <input
-                value={consultaPase}
-                onChange={(e) => setConsultaPase(e.target.value.trim())}
-                placeholder="Ej. 40123456 o CC-2026-8841"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono text-white"
-              />
-              <button
-                type="button"
-                onClick={() => void consultarPase(consultaPase)}
-                className="rounded-xl bg-slate-800 px-3.5 text-xs font-semibold text-white hover:bg-slate-700"
-              >
-                Buscar
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                void consultarPase(consultaPase);
-                setTab('caja');
-              }}
-              className="w-full rounded-xl bg-emerald-400 py-2.5 text-xs font-extrabold text-slate-950 hover:bg-emerald-300"
-            >
-              Continuar a Caja con {preview?.pase?.codigo || consultaPase || 'pase'}
-            </button>
-          </div>
-        </section>
-      ) : (
-        <form
-          onSubmit={registrarRedencion}
-          className="rounded-3xl border border-slate-800 bg-[#101926] p-4 space-y-4"
-        >
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="block text-[11px] uppercase tracking-wider text-slate-400 mb-1">
-                DNI o Código Pase
-              </label>
-              <div className="flex gap-1.5">
-                <input
-                  value={consultaPase}
-                  onChange={(e) => setConsultaPase(e.target.value.trim())}
-                  placeholder="40123456 o CC-..."
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono text-white"
-                  required
-                />
-                <button
-                  type="button"
-                  onClick={() => void consultarPase(consultaPase)}
-                  className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 text-xs text-slate-200 hover:border-emerald-400"
-                >
-                  Ver
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTab('scanner')}
-                  className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 text-xs text-emerald-300"
-                >
-                  QR
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-[11px] uppercase tracking-wider text-slate-400 mb-1">
-                Comercio
-              </label>
-              {comercios.length > 0 ? (
-                <select
-                  value={comercioId}
-                  onChange={(e) => setComercioId(e.target.value)}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-                  required
-                >
-                  {comercios.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.nombre}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  value={comercioId}
-                  onChange={(e) => setComercioId(e.target.value)}
-                  placeholder="UUID en Supabase"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-                  required
-                />
-              )}
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-emerald-500/40 bg-slate-950/80 p-4 space-y-2">
-            <div className="flex items-center justify-between text-xs text-slate-400">
-              <span>Monto del consumo (S/)</span>
-              <span className="text-emerald-400 font-semibold">
-                Final: S/ {montoFinal.toFixed(2)}
-              </span>
-            </div>
-            <input
-              type="number"
-              min={1}
-              step="0.5"
-              value={monto}
-              onChange={(e) => setMonto(Number(e.target.value) || 0)}
-              className="w-full rounded-xl border border-slate-800 bg-[#101926] px-3 py-2.5 text-2xl font-bold text-white"
-            />
-            <div className="flex flex-wrap gap-2 pt-1">
-              {[10, 20, 50].map((add) => (
-                <button
-                  key={add}
-                  type="button"
-                  onClick={() => setMonto((m) => m + add)}
-                  className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-slate-200 hover:border-emerald-400"
-                >
-                  +S/. {add}
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => setMonto(15)}
-                className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-slate-200 hover:border-emerald-400"
-              >
-                Menú S/. 15
-              </button>
-            </div>
-          </div>
-
-          <label className="flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-950/60 px-4 py-3 text-xs text-slate-200 cursor-pointer">
-            <span>Aplicar Beneficio Club (10% Desc.)</span>
-            <input
-              type="checkbox"
-              checked={aplicarDescuento}
-              onChange={(e) => setAplicarDescuento(e.target.checked)}
-              className="h-4 w-4 accent-emerald-400"
-            />
-          </label>
-
-          <div>
-            <label className="block text-[11px] uppercase tracking-wider text-slate-400 mb-1">
-              Operador / Caja
-            </label>
-            <input
-              value={validadoPor}
-              onChange={(e) => setValidadoPor(e.target.value)}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={loading || paseInactivo}
-            className="w-full rounded-2xl bg-emerald-400 py-3.5 text-sm font-extrabold text-slate-950 hover:bg-emerald-300 disabled:opacity-60 transition"
-          >
-            {loading ? 'Validando...' : 'REGISTRAR REDENCIÓN'}
-          </button>
-
-          {resultado?.ok && (
-            <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-4 py-3 text-xs text-emerald-200">
-              {resultado.mensaje ?? 'Canje registrado correctamente.'}
-            </div>
-          )}
-          {resultado?.error && (
-            <div className="rounded-xl border border-rose-500/40 bg-rose-950/40 px-4 py-3 text-xs text-rose-200">
-              {resultado.error}
-            </div>
-          )}
-        </form>
-      )}
-
-      {preview && (
-        <section
-          className={`rounded-2xl border p-3.5 text-xs space-y-2 ${
-            preview.encontrado && preview.pase?.activo
-              ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-100'
-              : 'border-amber-500/40 bg-amber-950/30 text-amber-100'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-bold">
-              {consultando
-                ? 'Consultando pase...'
-                : preview.encontrado
-                ? preview.pase?.activo
-                  ? `PASE ACTIVO · ${preview.pase.tipo_pase}`
-                  : `PASE INACTIVO · ${preview.pase?.tipo_pase}`
-                : 'Pase no encontrado en Supabase'}
-            </span>
-            <span className="font-mono text-[11px]">
-              {preview.pase?.codigo || consultaPase}
-              {preview.pase?.dni ? ` · DNI ${preview.pase.dni}` : ''}
-            </span>
-          </div>
-
-          {preview.canjes && preview.canjes.length > 0 && (
-            <ul className="space-y-1 border-t border-white/10 pt-2 text-[11px] text-slate-300">
-              {preview.canjes.map((c) => (
-                <li key={c.id} className="flex justify-between gap-2">
-                  <span className="truncate">{c.detalle}</span>
-                  <span className="shrink-0 text-slate-400">
-                    {new Date(c.creado_en).toLocaleDateString('es-PE')}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
-
-      <section className="grid grid-cols-2 gap-3">
-        <div className="rounded-2xl border border-slate-800 bg-[#101926] p-4">
-          <p className="text-xs text-slate-400">Redenciones del Mes</p>
-          <p className="mt-1 text-2xl font-bold text-white">{redencionesMes}</p>
-          <p className="text-[11px] text-emerald-400">+18% vs mes anterior</p>
-        </div>
-        <div className="rounded-2xl border border-slate-800 bg-[#101926] p-4">
-          <p className="text-xs text-slate-400">Referidos (1 Nivel)</p>
-          <p className="mt-1 text-2xl font-bold text-white">S/. 180.00</p>
-          <p className="text-[11px] text-slate-400">6 locales afiliados</p>
-        </div>
-      </section>
-    </main>
-  );
-}
 
 export default function ValidarPage() {
-  return (
-    <Suspense
-      fallback={
-        <div className="mx-auto max-w-md px-4 pt-5 h-64 rounded-3xl bg-slate-900 animate-pulse" />
+  const [tab, setTab] = useState<"escaner" | "historial">("escaner");
+  const [codigoInput, setCodigoInput] = useState("");
+  const [pase, setPase] = useState<Pase | null>(null);
+  const [monto, setMonto] = useState<string>("45.00");
+  const [aplicarDescuento, setAplicarDescuento] = useState(true);
+  const [cargando, setCargando] = useState(false);
+  const [mensaje, setMensaje] = useState<{ tipo: "ok" | "err"; texto: string } | null>(null);
+
+  const [historial, setHistorial] = useState<Canje[]>([]);
+  const [redencionesMes, setRedencionesMes] = useState(0);
+
+  async function cargarHistorial() {
+    try {
+      const res = await fetch("/api/canjes");
+      const data = await res.json();
+      if (res.ok) {
+        setHistorial(data.historial ?? []);
+        setRedencionesMes(data.kpis?.redencionesMes ?? 0);
       }
-    >
-      <ValidarInner />
-    </Suspense>
+    } catch {
+      // Silencioso en carga inicial
+    }
+  }
+
+  useEffect(() => {
+    cargarHistorial();
+  }, []);
+
+  async function validarCodigo(e?: React.FormEvent) {
+    e?.preventDefault();
+    const limpio = codigoInput.trim().toUpperCase();
+    if (!limpio) return;
+
+    setCargando(true);
+    setMensaje(null);
+    setPase(null);
+
+    try {
+      const res = await fetch(`/api/canjes?codigo=${encodeURIComponent(limpio)}`);
+      const data = await res.json();
+      if (!res.ok) {
+        setMensaje({ tipo: "err", texto: data.error ?? "No se pudo validar el código." });
+      } else {
+        setPase(data.pase);
+      }
+    } catch {
+      setMensaje({ tipo: "err", texto: "Error de red al validar el pase." });
+    } finally {
+      setCargando(false);
+    }
+  }
+
+  async function registrarRedencion() {
+    if (!pase) return;
+    const montoNum = Number(monto);
+    if (!Number.isFinite(montoNum) || montoNum <= 0) {
+      setMensaje({ tipo: "err", texto: "Ingresa un monto válido mayor a 0." });
+      return;
+    }
+
+    setCargando(true);
+    setMensaje(null);
+
+    try {
+      const res = await fetch("/api/canjes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          codigo: pase.codigo,
+          monto_bruto: montoNum,
+          aplicar_descuento: aplicarDescuento,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setMensaje({ tipo: "err", texto: data.error ?? "No se pudo registrar la redención." });
+      } else {
+        setMensaje({
+          tipo: "ok",
+          texto: `Redención registrada: S/. ${Number(data.canje.monto_neto).toFixed(2)} cobrados.`,
+        });
+        setPase(null);
+        setCodigoInput("");
+        cargarHistorial();
+      }
+    } catch {
+      setMensaje({ tipo: "err", texto: "Error de red al registrar la redención." });
+    } finally {
+      setCargando(false);
+    }
+  }
+
+  const montoNum = Number(monto) || 0;
+  const pct = aplicarDescuento ? Number(pase?.descuento_pct ?? 10) : 0;
+  const totalCobrar = Math.max(0, montoNum - (montoNum * pct) / 100);
+
+  return (
+    <main className="min-h-screen bg-[#0b1318] text-white pb-24">
+      <div className="mx-auto max-w-md px-4 pt-6">
+        {/* Header */}
+        <header className="flex items-center justify-between mb-6">
+          <div>
+            <p className="text-lg font-bold tracking-tight text-teal-300">Club Catacaos</p>
+            <p className="text-xs text-slate-400">Panel de validación</p>
+          </div>
+          <span className="rounded-full border border-teal-500/40 bg-teal-500/10 px-3 py-1 text-[10px] font-semibold tracking-wider text-teal-300">
+            MODO COMERCIO · VERIFICADO
+          </span>
+        </header>
+
+        {tab === "escaner" ? (
+          <>
+            <section className="mb-4">
+              <h1 className="text-xl font-bold">Validar Visitante</h1>
+              <p className="text-sm text-slate-400">
+                Escanea o ingresa el pase Identicard y registra la visita
+              </p>
+            </section>
+
+            {/* Buscador / marco QR */}
+            <form
+              onSubmit={validarCodigo}
+              className="mb-4 rounded-2xl border border-teal-500/30 bg-[#111c23] p-4"
+            >
+              <label className="mb-2 block text-xs font-medium text-slate-300">
+                Código Identicard (ej. CC-94821)
+              </label>
+              <div className="flex gap-2">
+                <input
+                  value={codigoInput}
+                  onChange={(e) => setCodigoInput(e.target.value)}
+                  placeholder="CC-94821"
+                  className="flex-1 rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2.5 text-sm uppercase text-white outline-none focus:border-teal-400"
+                />
+                <button
+                  type="submit"
+                  disabled={cargando}
+                  className="rounded-xl bg-teal-400 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-teal-300 disabled:opacity-50"
+                >
+                  {cargando ? "..." : "Validar"}
+                </button>
+              </div>
+            </form>
+
+            {/* Estado del pase */}
+            {pase && (
+              <div className="mb-4 flex items-center gap-3 rounded-xl border border-emerald-500/40 bg-emerald-950/60 p-3">
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-500 text-sm font-bold text-slate-950">
+                  ✓
+                </span>
+                <div className="text-xs">
+                  <p className="font-semibold text-emerald-300">
+                    PASE {pase.estado.toUpperCase()} · Turista Verificado
+                  </p>
+                  <p className="text-slate-200">
+                    {pase.nombre_titular}
+                    {pase.origen ? ` | ${pase.origen}` : ""} | Identicard #{pase.codigo}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Monto + atajos */}
+            <section className="mb-4 rounded-2xl border border-slate-800 bg-[#111c23] p-4">
+              <label className="mb-2 block text-xs text-slate-300">
+                Monto del Consumo (S/.)
+              </label>
+              <div className="flex items-center rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2">
+                <span className="mr-2 text-lg font-bold text-slate-400">S/.</span>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  value={monto}
+                  onChange={(e) => setMonto(e.target.value)}
+                  className="w-full bg-transparent text-2xl font-bold text-white outline-none"
+                />
+              </div>
+
+              <div className="mt-3 flex flex-wrap gap-2">
+                {[10, 20, 50].map((inc) => (
+                  <button
+                    key={inc}
+                    type="button"
+                    onClick={() => setMonto((montoNum + inc).toFixed(2))}
+                    className="rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-slate-200 hover:border-teal-400"
+                  >
+                    +S/. {inc}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setMonto("15.00")}
+                  className="rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-slate-200 hover:border-teal-400"
+                >
+                  Menú S/. 15
+                </button>
+              </div>
+
+              {/* Switch descuento */}
+              <div className="mt-4 flex items-center justify-between border-t border-slate-800 pt-3">
+                <span className="text-xs text-slate-200">
+                  Aplicar Beneficio Club ({pase?.descuento_pct ?? 10}% Desc.)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAplicarDescuento((v) => !v)}
+                  className={`relative h-6 w-11 rounded-full transition-colors ${
+                    aplicarDescuento ? "bg-teal-400" : "bg-slate-700"
+                  }`}
+                >
+                  <span
+                    className={`block h-5 w-5 rounded-full bg-white transition-transform ${
+                      aplicarDescuento ? "translate-x-5" : "translate-x-0.5"
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="mt-3 flex items-center justify-between text-sm">
+                <span className="text-slate-400">Total a cobrar</span>
+                <span className="font-bold text-teal-300">S/. {totalCobrar.toFixed(2)}</span>
+              </div>
+
+              <button
+                type="button"
+                disabled={!pase || cargando}
+                onClick={registrarRedencion}
+                className="mt-4 w-full rounded-xl bg-teal-400 py-3 text-sm font-bold text-slate-950 hover:bg-teal-300 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {cargando ? "REGISTRANDO..." : "✓ REGISTRAR REDENCIÓN"}
+              </button>
+            </section>
+
+            {mensaje && (
+              <p
+                className={`mb-4 rounded-xl px-3 py-2 text-xs ${
+                  mensaje.tipo === "ok"
+                    ? "bg-emerald-950/70 text-emerald-300 border border-emerald-500/40"
+                    : "bg-rose-950/70 text-rose-300 border border-rose-500/40"
+                }`}
+              >
+                {mensaje.texto}
+              </p>
+            )}
+
+            {/* KPIs */}
+            <section className="grid grid-cols-2 gap-3">
+              <div className="rounded-2xl border border-slate-800 bg-[#111c23] p-4">
+                <p className="text-xs text-slate-400">Redenciones del Mes</p>
+                <p className="mt-1 text-2xl font-bold text-white">{redencionesMes}</p>
+              </div>
+              <div className="rounded-2xl border border-slate-800 bg-[#111c23] p-4">
+                <p className="text-xs text-slate-400">Mis Referidos</p>
+                <p className="mt-1 text-xs font-medium text-teal-300">Próximamente</p>
+              </div>
+            </section>
+          </>
+        ) : (
+          <section className="space-y-3">
+            <h1 className="text-xl font-bold">Historial de Redenciones</h1>
+            {historial.length === 0 ? (
+              <p className="rounded-2xl border border-slate-800 bg-[#111c23] p-4 text-sm text-slate-400">
+                Aún no hay redenciones registradas.
+              </p>
+            ) : (
+              historial.map((c) => (
+                <div
+                  key={c.id}
+                  className="flex items-center justify-between rounded-2xl border border-slate-800 bg-[#111c23] p-3 text-xs"
+                >
+                  <div>
+                    <p className="font-semibold text-white">{c.nombre_titular}</p>
+                    <p className="text-slate-400">
+                      #{c.codigo_pase} · {new Date(c.created_at).toLocaleString("es-PE")}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="font-bold text-teal-300">
+                      S/. {Number(c.monto_neto).toFixed(2)}
+                    </p>
+                    {c.descuento_pct > 0 && (
+                      <p className="text-[11px] text-emerald-400">-{c.descuento_pct}%</p>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </section>
+        )}
+      </div>
+
+      {/* Bottom Nav */}
+      <nav className="fixed bottom-0 left-0 right-0 border-t border-slate-800 bg-[#0b1318]/95 backdrop-blur">
+        <div className="mx-auto flex max-w-md justify-around py-3 text-xs">
+          <button
+            type="button"
+            onClick={() => setTab("escaner")}
+            className={tab === "escaner" ? "font-semibold text-teal-300" : "text-slate-400"}
+          >
+            Escáner
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTab("historial");
+              cargarHistorial();
+            }}
+            className={tab === "historial" ? "font-semibold text-teal-300" : "text-slate-400"}
+          >
+            Historial
+          </button>
+        </div>
+      </nav>
+    </main>
   );
 }
