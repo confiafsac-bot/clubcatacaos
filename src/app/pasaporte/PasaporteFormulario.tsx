@@ -4,11 +4,36 @@ import Link from 'next/link';
 type Props = {
   codigoInicial?: string;
 };
-const MONTO_ANUAL = 50;
-const VIGENCIA_DIAS = 365;
+type PlanKey = 'quincenal_5' | 'anual_50';
+const PLANES: Record<
+  PlanKey,
+  {
+    titulo: string;
+    precioTexto: string;
+    monto: number;
+    vigenciaDias: number;
+    planApi: string;
+  }
+> = {
+  quincenal_5: {
+    titulo: '15 días',
+    precioTexto: 'S/ 5',
+    monto: 5,
+    vigenciaDias: 15,
+    planApi: 'quincenal_5',
+  },
+  anual_50: {
+    titulo: 'Anual',
+    precioTexto: 'S/ 50',
+    monto: 50,
+    vigenciaDias: 365,
+    planApi: 'anual_50',
+  },
+};
 const TITULAR_COBRO = 'E. Nogrovejo';
 const INSTRUCCION_PAGO = 'Plin / Yape a Otros Bancos - Banco Dale';
 export default function PasaporteFormulario({ codigoInicial }: Props) {
+  const [plan, setPlan] = useState<PlanKey>('quincenal_5');
   const [nombre, setNombre] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
   const [voucherFile, setVoucherFile] = useState<File | null>(null);
@@ -19,7 +44,9 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
   const [resultado, setResultado] = useState<{
     codigoRef: string;
     monto: number;
+    tituloPlan: string;
   } | null>(null);
+  const cfg = PLANES[plan];
   function manejarArchivo(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0] || null;
     if (!file) {
@@ -38,7 +65,7 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
     setVoucherFile(file);
   }
   async function copiarInstrucciones() {
-    const texto = `${INSTRUCCION_PAGO} · Titular: ${TITULAR_COBRO} · Monto: S/ ${MONTO_ANUAL}.00`;
+    const texto = `${INSTRUCCION_PAGO} · Titular: ${TITULAR_COBRO} · ${cfg.titulo}: S/ ${cfg.monto}.00`;
     try {
       await navigator.clipboard.writeText(texto);
       setCopiado(true);
@@ -63,13 +90,13 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
       formData.append('tipo', 'socio_pase');
       formData.append('referencia_id', refFinal);
       formData.append('codigo_ref', refFinal);
-      formData.append('monto', String(MONTO_ANUAL));
-      formData.append('vigencia_dias', String(VIGENCIA_DIAS));
+      formData.append('monto', String(cfg.monto));
+      formData.append('vigencia_dias', String(cfg.vigenciaDias));
       formData.append('medio_pago', 'plin_yape_otros_bancos_banco_dale');
       formData.append('titular_cobro', TITULAR_COBRO);
       formData.append('nombre', nombre.trim());
       formData.append('whatsapp', whatsapp.trim());
-      formData.append('plan', 'anual_50');
+      formData.append('plan', cfg.planApi);
       formData.append('notificar_telegram', 'true');
       formData.append('voucher', voucherFile);
       const res = await fetch('/api/pagos/conciliar', {
@@ -84,7 +111,8 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
       }
       setResultado({
         codigoRef: data?.codigo_ref || refFinal,
-        monto: MONTO_ANUAL,
+        monto: cfg.monto,
+        tituloPlan: cfg.titulo,
       });
     } catch {
       setError('Error de conexión. Intenta nuevamente.');
@@ -100,7 +128,8 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
         </div>
         <h2 className="text-lg font-bold text-white">Voucher enviado</h2>
         <p className="text-xs text-slate-300">
-          Pago anual de <strong>S/ {resultado.monto.toFixed(2)}</strong> para{' '}
+          Plan <strong>{resultado.tituloPlan}</strong> (
+          <strong>S/ {resultado.monto.toFixed(2)}</strong>) para{' '}
           <span className="font-mono text-emerald-400">
             {resultado.codigoRef}
           </span>
@@ -121,10 +150,33 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
       className="rounded-3xl border border-slate-800 bg-[#101926] p-5 space-y-4"
     >
       <div>
-        <h1 className="text-lg font-bold text-white">Pasaporte Anual</h1>
+        <h1 className="text-lg font-bold text-white">Pasaporte</h1>
         <p className="text-xs text-slate-400">
-          Vigencia de 1 año · <strong>S/ 50.00</strong>
+          Elige tu vigencia, paga y sube tu voucher.
         </p>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        {(Object.keys(PLANES) as PlanKey[]).map((key) => {
+          const item = PLANES[key];
+          const activo = plan === key;
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setPlan(key)}
+              className={`rounded-2xl border p-3 text-left transition ${
+                activo
+                  ? 'border-emerald-400 bg-emerald-500/15 text-white'
+                  : 'border-slate-700 bg-slate-900/60 text-slate-300'
+              }`}
+            >
+              <p className="text-xs font-semibold">{item.titulo}</p>
+              <p className="text-lg font-bold text-emerald-400">
+                {item.precioTexto}
+              </p>
+            </button>
+          );
+        })}
       </div>
       <div className="rounded-2xl border border-emerald-500/30 bg-emerald-950/25 p-3.5 space-y-1.5 text-xs">
         <div className="flex items-center justify-between gap-2">
@@ -198,7 +250,7 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
       >
         {enviando
           ? 'Enviando voucher...'
-          : `Enviar voucher (S/ ${MONTO_ANUAL}.00)`}
+          : `Enviar voucher (${cfg.titulo} · S/ ${cfg.monto}.00)`}
       </button>
     </form>
   );
