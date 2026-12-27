@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -32,7 +32,7 @@ function BottomNavInner() {
           Pasaporte
         </Link>
         <Link
-          href="/validar"
+          href="/oficina"
           className={`rounded-xl py-1.5 ${
             isValidate ? 'bg-teal-400/15 text-teal-300' : 'text-slate-400 hover:text-white'
           }`}
