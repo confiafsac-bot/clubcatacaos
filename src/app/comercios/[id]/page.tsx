@@ -57,10 +57,10 @@ async function ComercioDetalleContenido({
         </Link>
 
         <Link
-          href={`/validar?comercio_id=${encodeURIComponent(comercio.id)}`}
+          href={`/comercios/${encodeURIComponent(comercio.id)}/oficina`}
           className="rounded-xl bg-teal-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-teal-300"
         >
-          Validar QR
+          Oficina / Validar QR
         </Link>
       </div>
 

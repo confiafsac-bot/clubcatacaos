@@ -1,160 +1,130 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { esCodigoPaseValido, normalizarCodigoPase } from '@/lib/pase-qr';
+import { createClient } from '@supabase/supabase-js';
+import { normalizarCodigoPase } from '@/lib/pase-qr';
+import { evaluarVigenciaOferta, type OfertaComercio } from '@/lib/ofertas-vigencia';
 
-function getSupabaseAdmin(): SupabaseClient | null {
+function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  if (!url || !serviceKey) return null;
+  const key = (
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  )?.trim();
 
-  return createClient(url, serviceKey, {
+  if (!url || !key) return null;
+  return createClient(url, key, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
-}
-
-export async function GET(req: NextRequest) {
-  const supabase = getSupabaseAdmin();
-  if (!supabase) {
-    return NextResponse.json(
-      { error: 'Falta configurar Supabase en el servidor.' },
-      { status: 500 }
-    );
-  }
-
-  const { searchParams } = new URL(req.url);
-  const rawCodigo = searchParams.get('codigo');
-  const comercioId = searchParams.get('comercio_id')?.trim();
-
-  if (rawCodigo !== null) {
-    const codigo = normalizarCodigoPase(rawCodigo);
-    if (!esCodigoPaseValido(codigo)) {
-      return NextResponse.json(
-        { error: 'Formato de pase inválido. Usa algo como CC-94821.' },
-        { status: 400 }
-      );
-    }
-
-    const { data: pase, error } = await supabase
-      .from('pases_qr')
-      .select('*')
-      .eq('codigo', codigo)
-      .maybeSingle();
-
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
-    if (!pase) {
-      return NextResponse.json(
-        { error: `Pase QR ${codigo} no encontrado.` },
-        { status: 404 }
-      );
-    }
-
-    return NextResponse.json({ pase });
-  }
-
-  let query = supabase
-    .from('canjes')
-    .select('*')
-    .order('created_at', { ascending: false })
-    .limit(50);
-
-  if (comercioId) {
-    query = query.eq('comercio_id', comercioId);
-  }
-
-  const { data: canjes, error } = await query;
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
-
-  return NextResponse.json({ canjes: canjes ?? [] });
 }
 
 export async function POST(req: NextRequest) {
   const supabase = getSupabaseAdmin();
   if (!supabase) {
-    return NextResponse.json(
-      { error: 'Falta configurar Supabase en el servidor.' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: 'Configuración de Supabase incompleta.' }, { status: 500 });
   }
 
-  try {
-    const body = await req.json();
-    const codigo = normalizarCodigoPase(String(body.codigo ?? ''));
-    const comercioId = String(body.comercio_id ?? '').trim();
-    const montoOriginal = Number(body.monto_original ?? body.monto ?? 0);
-    const descuentoPct = Number(body.descuento_pct ?? 10);
+  const body = await req.json();
+  const codigoNormalizado = normalizarCodigoPase(String(body?.codigo_qr ?? ''));
+  const comercioId = String(body?.comercio_id ?? '').trim();
+  const ofertaId = body?.oferta_id ? String(body.oferta_id).trim() : null;
 
-    if (!esCodigoPaseValido(codigo) || !comercioId) {
-      return NextResponse.json(
-        { error: 'Código de pase inválido o falta comercio_id.' },
-        { status: 400 }
-      );
-    }
-
-    if (!Number.isFinite(montoOriginal) || montoOriginal <= 0) {
-      return NextResponse.json(
-        { error: 'Monto inválido.' },
-        { status: 400 }
-      );
-    }
-
-    // Verificar existencia y estado del pase antes de registrar el canje
-    const { data: pase, error: paseError } = await supabase
-      .from('pases_qr')
-      .select('codigo, estado')
-      .eq('codigo', codigo)
-      .maybeSingle();
-
-    if (paseError) {
-      return NextResponse.json({ error: paseError.message }, { status: 500 });
-    }
-    if (!pase) {
-      return NextResponse.json(
-        { error: `El pase ${codigo} no existe.` },
-        { status: 404 }
-      );
-    }
-
-    const estado = String(pase.estado || 'activo').toLowerCase();
-    if (estado === 'bloqueado' || estado === 'revocado' || estado === 'vencido') {
-      return NextResponse.json(
-        { error: `El pase ${codigo} está ${estado}.` },
-        { status: 409 }
-      );
-    }
-
-    const pct = Math.min(
-      Math.max(Number.isFinite(descuentoPct) ? descuentoPct : 10, 0),
-      50
-    );
-    const montoDescuento = Number(((montoOriginal * pct) / 100).toFixed(2));
-    const montoFinal = Number((montoOriginal - montoDescuento).toFixed(2));
-
-    const { data: canje, error } = await supabase
-      .from('canjes')
-      .insert({
-        codigo_pase: codigo,
-        comercio_id: comercioId,
-        monto_original: montoOriginal,
-        descuento_pct: pct,
-        monto_descuento: montoDescuento,
-        monto_final: montoFinal,
-      })
-      .select('*')
-      .single();
-
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
-
-    return NextResponse.json({ ok: true, canje }, { status: 201 });
-  } catch {
+  if (!codigoNormalizado || !comercioId) {
     return NextResponse.json(
-      { error: 'JSON inválido en la solicitud.' },
+      { error: 'Se requieren codigo_qr y comercio_id.' },
       { status: 400 }
     );
   }
+
+  // 1. Verificar comercio activo
+  const { data: comercio, error: comercioErr } = await supabase
+    .from('comercios')
+    .select('id, nombre, verificado, estado_operativo')
+    .eq('id', comercioId)
+    .maybeSingle();
+
+  if (comercioErr || !comercio) {
+    return NextResponse.json({ error: 'Comercio no encontrado.' }, { status: 404 });
+  }
+
+  const habilitado =
+    Boolean(comercio.verificado) || comercio.estado_operativo === 'activo';
+  if (!habilitado) {
+    return NextResponse.json(
+      { error: 'El comercio aún no está activo para canjes productivos.' },
+      { status: 403 }
+    );
+  }
+
+  // 2. Verificar pase CC-XXXXX activo y vigente
+  const { data: pase, error: paseErr } = await supabase
+    .from('pases')
+    .select('id, codigo_qr, estado, vence_en')
+    .eq('codigo_qr', codigoNormalizado)
+    .maybeSingle();
+
+  if (paseErr || !pase) {
+    return NextResponse.json({ error: 'Pase no encontrado.' }, { status: 404 });
+  }
+
+  if (pase.estado !== 'activo') {
+    return NextResponse.json(
+      { error: `El pase está ${pase.estado}. No se puede canjear.` },
+      { status: 409 }
+    );
+  }
+
+  if (pase.vence_en && new Date(pase.vence_en).getTime() < Date.now()) {
+    return NextResponse.json({ error: 'El pase está vencido.' }, { status: 409 });
+  }
+
+  // 3. Si aplica oferta programada, validar día, hora Lima y stock
+  let ofertaSeleccionada: OfertaComercio | null = null;
+  if (ofertaId) {
+    const { data: ofertaData, error: ofertaErr } = await supabase
+      .from('ofertas_comercio')
+      .select('*')
+      .eq('id', ofertaId)
+      .eq('comercio_id', comercioId)
+      .maybeSingle();
+
+    if (ofertaErr || !ofertaData) {
+      return NextResponse.json({ error: 'Oferta no encontrada para este comercio.' }, { status: 404 });
+    }
+
+    ofertaSeleccionada = ofertaData as OfertaComercio;
+    const evalRes = evaluarVigenciaOferta(ofertaSeleccionada);
+    if (!evalRes.vigente) {
+      return NextResponse.json(
+        { error: evalRes.motivo || 'Oferta no vigente en este momento.' },
+        { status: 409 }
+      );
+    }
+  }
+
+  // 4. Registrar canje e incrementar contador de oferta si aplica
+  const { data: canje, error: canjeErr } = await supabase
+    .from('canjes')
+    .insert({
+      pase_id: pase.id,
+      codigo_qr: pase.codigo_qr,
+      comercio_id: comercio.id,
+      oferta_id: ofertaSeleccionada?.id ?? null,
+      estado_canje: 'aprobado',
+      monto_consumo: body?.monto_consumo ?? null,
+      descuento_aplicado: body?.descuento_aplicado ?? null,
+    })
+    .select('*')
+    .single();
+
+  if (canjeErr) {
+    return NextResponse.json({ error: canjeErr.message }, { status: 500 });
+  }
+
+  if (ofertaSeleccionada) {
+    await supabase
+      .from('ofertas_comercio')
+      .update({ canjes_realizados: ofertaSeleccionada.canjes_realizados + 1 })
+      .eq('id', ofertaSeleccionada.id);
+  }
+
+  return NextResponse.json({ canje }, { status: 201 });
 }
