@@ -16,20 +16,26 @@ type BarcodeDetectorConstructor = new (options?: {
 
 function extraerCodigoPase(raw: string): string {
   const trimmed = raw.trim();
+
   try {
     const url = new URL(trimmed);
     const paramCodigo = url.searchParams.get('codigo');
-    if (paramCodigo) return paramCodigo.trim().toUpperCase();
+    if (paramCodigo) {
+      return paramCodigo.trim().toUpperCase();
+    }
   } catch {
-    // No es URL: usar el texto directo
+    // No es URL: buscar patrón CC-XXXX o usar texto directo
   }
-  return trimmed.toUpperCase();
+
+  const match = trimmed.match(/CC-[A-Z0-9-]+/i);
+  return (match ? match[0] : trimmed).toUpperCase();
 }
 
 export function QrScannerBox({ onDetected }: QrScannerBoxProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
+  const detectingRef = useRef(false);
 
   const [activo, setActivo] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
@@ -40,9 +46,13 @@ export function QrScannerBox({ onDetected }: QrScannerBoxProps) {
       rafRef.current = null;
     }
     if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
     }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    detectingRef.current = false;
     setActivo(false);
   }
 
@@ -50,7 +60,7 @@ export function QrScannerBox({ onDetected }: QrScannerBoxProps) {
     setAviso(null);
 
     if (!navigator.mediaDevices?.getUserMedia) {
-      setAviso('Este navegador no soporta cámara directa. Ingresa el código manualmente.');
+      setAviso('Este navegador no soporta cámara directa. Usa "Subir foto QR" o ingresa el código.');
       return;
     }
 
@@ -66,10 +76,13 @@ export function QrScannerBox({ onDetected }: QrScannerBoxProps) {
     }
 
     try {
+      detenerCamara();
+
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: 'environment' } },
         audio: false,
       });
+
       streamRef.current = stream;
       setActivo(true);
 
@@ -82,7 +95,9 @@ export function QrScannerBox({ onDetected }: QrScannerBoxProps) {
 
       const tick = async () => {
         if (!videoRef.current || !streamRef.current) return;
-        if (videoRef.current.readyState >= 2) {
+
+        if (videoRef.current.readyState >= 2 && !detectingRef.current) {
+          detectingRef.current = true;
           try {
             const codes = await detector.detect(videoRef.current);
             const first = codes[0]?.rawValue;
@@ -94,8 +109,11 @@ export function QrScannerBox({ onDetected }: QrScannerBoxProps) {
             }
           } catch {
             // Reintentar en el siguiente frame
+          } finally {
+            detectingRef.current = false;
           }
         }
+
         rafRef.current = requestAnimationFrame(tick);
       };
 
@@ -124,6 +142,8 @@ export function QrScannerBox({ onDetected }: QrScannerBoxProps) {
       const bitmap = await createImageBitmap(file);
       const detector = new DetectorCtor({ formats: ['qr_code'] });
       const codes = await detector.detect(bitmap);
+      bitmap.close?.();
+
       const first = codes[0]?.rawValue;
       if (first) {
         onDetected(extraerCodigoPase(first));
@@ -150,6 +170,13 @@ export function QrScannerBox({ onDetected }: QrScannerBoxProps) {
           muted
           className={`h-full w-full object-cover ${activo ? 'block' : 'hidden'}`}
         />
+
+        {activo && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+            <div className="h-36 w-36 rounded-xl border-2 border-emerald-400/80 shadow-[0_0_0_9999px_rgba(7,12,18,0.45)]" />
+          </div>
+        )}
+
         {!activo && (
           <div className="px-4 text-center space-y-1">
             <p className="text-xs font-semibold text-emerald-300">
@@ -167,7 +194,7 @@ export function QrScannerBox({ onDetected }: QrScannerBoxProps) {
           <button
             type="button"
             onClick={iniciarCamara}
-            className="rounded-xl bg-emerald-500/20 border border-emerald-400/50 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/30"
+            className="rounded-xl border border-emerald-400/50 bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/30"
           >
             Activar cámara QR
           </button>
@@ -175,7 +202,7 @@ export function QrScannerBox({ onDetected }: QrScannerBoxProps) {
           <button
             type="button"
             onClick={detenerCamara}
-            className="rounded-xl bg-rose-500/20 border border-rose-400/50 px-3 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/30"
+            className="rounded-xl border border-rose-400/50 bg-rose-500/20 px-3 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/30"
           >
             Detener cámara
           </button>
