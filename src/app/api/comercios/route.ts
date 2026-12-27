@@ -13,14 +13,25 @@ const RUBROS_PERMITIDOS = new Set([
 type ComercioBody = {
   nombre?: string;
   rubro?: string;
+  categoria?: string;
   whatsapp?: string;
+  telefono?: string;
   precio_referencia?: string;
+  rango_precios?: string;
   direccion?: string | null;
   descripcion?: string | null;
   logo_url?: string | null;
+  portada_url?: string | null;
   fotos_urls?: string[] | null;
   referido_por?: string | null;
 };
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
 
 function getSupabaseClient(): SupabaseClient | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
@@ -85,17 +96,26 @@ export async function POST(req: NextRequest) {
   }
 
   const nombre = (body.nombre || '').trim();
-  const rubro = (body.rubro || 'otro').trim().toLowerCase();
-  const whatsapp = (body.whatsapp || '').trim() || null;
-  const precioReferencia = (body.precio_referencia || '').trim() || null;
+  const rubro = (body.rubro || body.categoria || 'otro').trim().toLowerCase();
+  const whatsapp = (body.whatsapp || body.telefono || '').trim() || null;
+  const precioReferencia =
+    (body.precio_referencia || body.rango_precios || '').trim() || null;
   const direccion = (body.direccion || '').trim() || null;
   const descripcion = (body.descripcion || '').trim() || null;
   const logoUrl = (body.logo_url || '').trim() || null;
-  const fotosUrls = Array.isArray(body.fotos_urls)
+  const portadaUrl = (body.portada_url || '').trim() || null;
+
+  const fotosBase = Array.isArray(body.fotos_urls)
     ? body.fotos_urls
         .filter((u): u is string => typeof u === 'string' && u.trim().length > 0)
         .map((u) => u.trim())
     : [];
+
+  const fotosUrls =
+    portadaUrl && !fotosBase.includes(portadaUrl)
+      ? [portadaUrl, ...fotosBase]
+      : fotosBase;
+
   const referidoPor = body.referido_por?.trim() || null;
 
   if (!nombre) {
@@ -140,7 +160,7 @@ export async function POST(req: NextRequest) {
   }
 
   await sendTelegramMessage(
-    `🏪 <b>Nuevo comercio pendiente</b>\n<b>Nombre:</b> ${nombre}\n<b>Rubro:</b> ${rubro}\n<b>Ref:</b> ${precioReferencia || '-'}\n<b>ID:</b> <code>${data.id}</code>`,
+    `🏪 <b>Nuevo comercio pendiente</b>\n<b>Nombre:</b> ${escapeHtml(nombre)}\n<b>Rubro:</b> ${escapeHtml(rubro)}\n<b>Ref:</b> ${escapeHtml(precioReferencia || '-')}\n<b>ID:</b> <code>${data.id}</code>`,
     [
       [
         { text: '✅ Activar', callback_data: `com_ok:${data.id}` },
