@@ -15,20 +15,91 @@ function getSupabaseAdmin() {
   });
 }
 
+function extensionDesdeMime(mime: string): string {
+  if (mime === 'image/png') return 'png';
+  if (mime === 'image/webp') return 'webp';
+  if (mime === 'image/heic' || mime === 'image/heif') return 'heic';
+  return 'jpg';
+}
+
 export async function POST(req: NextRequest) {
   const supabase = getSupabaseAdmin();
   if (!supabase) {
-    return NextResponse.json({ error: 'Configuración de Supabase incompleta.' }, { status: 500 });
+    return NextResponse.json(
+      { error: 'Configuración de Supabase incompleta.' },
+      { status: 500 }
+    );
   }
 
-  const body = await req.json();
-  const tipo = body?.tipo === 'comercio_mensualidad' ? 'comercio_mensualidad' : 'socio_pase';
-  const referenciaId = String(body?.referencia_id ?? '').trim();
-  const codigoRef = String(body?.codigo_ref ?? '').trim() || referenciaId;
-  const monto = Number(body?.monto ?? 0);
-  const medioPago = String(body?.medio_pago ?? 'yape_plin').trim();
-  const numeroOperacion = body?.numero_operacion ? String(body.numero_operacion).trim() : null;
-  const voucherUrl = body?.voucher_url ? String(body.voucher_url).trim() : null;
+  const contentType = req.headers.get('content-type') || '';
+  let tipo: 'socio_pase' | 'comercio_mensualidad' = 'socio_pase';
+  let referenciaId = '';
+  let codigoRef = '';
+  let monto = 0;
+  let medioPago = 'yape_plin';
+  let numeroOperacion: string | null = null;
+  let voucherUrl: string | null = null;
+  let voucherBuffer: Buffer | null = null;
+  let voucherMime = 'image/jpeg';
+  let plan: string | null = null;
+  let vigenciaDias: number | null = null;
+  let nombre: string | null = null;
+  let whatsapp: string | null = null;
+
+  if (contentType.includes('multipart/form-data')) {
+    const form = await req.formData();
+    tipo =
+      form.get('tipo') === 'comercio_mensualidad'
+        ? 'comercio_mensualidad'
+        : 'socio_pase';
+    referenciaId = String(form.get('referencia_id') ?? '').trim();
+    codigoRef = String(form.get('codigo_ref') ?? '').trim() || referenciaId;
+    monto = Number(form.get('monto') ?? 0);
+    medioPago = String(form.get('medio_pago') ?? 'yape_plin').trim();
+    const opRaw = form.get('numero_operacion');
+    numeroOperacion = opRaw ? String(opRaw).trim() || null : null;
+    plan = form.get('plan') ? String(form.get('plan')).trim() : null;
+    const vigRaw = Number(form.get('vigencia_dias') ?? 0);
+    vigenciaDias = Number.isFinite(vigRaw) && vigRaw > 0 ? vigRaw : null;
+    nombre = form.get('nombre') ? String(form.get('nombre')).trim() : null;
+    whatsapp = form.get('whatsapp') ? String(form.get('whatsapp')).trim() : null;
+
+    const archivo = form.get('voucher');
+    if (archivo && archivo instanceof File && archivo.size > 0) {
+      if (!archivo.type.startsWith('image/')) {
+        return NextResponse.json(
+          { error: 'El voucher debe ser una imagen.' },
+          { status: 400 }
+        );
+      }
+      if (archivo.size > 6 * 1024 * 1024) {
+        return NextResponse.json(
+          { error: 'El voucher supera los 6 MB.' },
+          { status: 400 }
+        );
+      }
+      voucherMime = archivo.type || 'image/jpeg';
+      voucherBuffer = Buffer.from(await archivo.arrayBuffer());
+    }
+  } else {
+    const body = await req.json();
+    tipo =
+      body?.tipo === 'comercio_mensualidad'
+        ? 'comercio_mensualidad'
+        : 'socio_pase';
+    referenciaId = String(body?.referencia_id ?? '').trim();
+    codigoRef = String(body?.codigo_ref ?? '').trim() || referenciaId;
+    monto = Number(body?.monto ?? 0);
+    medioPago = String(body?.medio_pago ?? 'yape_plin').trim();
+    numeroOperacion = body?.numero_operacion
+      ? String(body.numero_operacion).trim()
+      : null;
+    voucherUrl = body?.voucher_url ? String(body.voucher_url).trim() : null;
+    plan = body?.plan ? String(body.plan).trim() : null;
+    vigenciaDias = body?.vigencia_dias ? Number(body.vigencia_dias) : null;
+    nombre = body?.nombre ? String(body.nombre).trim() : null;
+    whatsapp = body?.whatsapp ? String(body.whatsapp).trim() : null;
+  }
 
   if (!referenciaId || !Number.isFinite(monto) || monto <= 0) {
     return NextResponse.json(
@@ -37,11 +108,17 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const fileHash = voucherBuffer
+    ? crypto.createHash('sha256').update(voucherBuffer).digest('hex')
+    : null;
+
   const baseHash = numeroOperacion
     ? `op:${medioPago}:${numeroOperacion.toLowerCase()}`
-    : voucherUrl
-      ? `url:${voucherUrl}`
-      : null;
+    : fileHash
+      ? `file:${fileHash}`
+      : voucherUrl
+        ? `url:${voucherUrl}`
+        : null;
 
   const voucherHash = baseHash
     ? crypto.createHash('sha256').update(baseHash).digest('hex')
@@ -60,6 +137,23 @@ export async function POST(req: NextRequest) {
         { error: 'Este comprobante u operación ya fue registrado.' },
         { status: 409 }
       );
+    }
+  }
+
+  // Subir voucher a Supabase Storage si llegó archivo
+  if (voucherBuffer && fileHash) {
+    const ext = extensionDesdeMime(voucherMime);
+    const path = `${tipo}/${codigoRef}-${fileHash.slice(0, 12)}.${ext}`;
+    const { error: uploadError } = await supabase.storage
+      .from('vouchers')
+      .upload(path, voucherBuffer, {
+        contentType: voucherMime,
+        upsert: false,
+      });
+
+    if (!uploadError) {
+      const { data: pub } = supabase.storage.from('vouchers').getPublicUrl(path);
+      voucherUrl = pub?.publicUrl || null;
     }
   }
 
@@ -94,7 +188,11 @@ export async function POST(req: NextRequest) {
     medioPago,
     numeroOperacion,
     voucherUrl,
-  });
+    ...(plan ? { plan } : {}),
+    ...(vigenciaDias ? { vigenciaDias } : {}),
+    ...(nombre ? { nombre } : {}),
+    ...(whatsapp ? { whatsapp } : {}),
+  } as Parameters<typeof enviarAlertaTelegramPago>[0]);
 
   if (alerta.ok && alerta.messageId) {
     await supabase
@@ -107,7 +205,12 @@ export async function POST(req: NextRequest) {
   }
 
   return NextResponse.json(
-    { pago, telegram_enviado: alerta.ok, telegram_error: alerta.error ?? null },
+    {
+      pago,
+      codigo_ref: codigoRef,
+      telegram_enviado: alerta.ok,
+      telegram_error: alerta.error ?? null,
+    },
     { status: 201 }
   );
 }
