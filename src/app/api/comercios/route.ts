@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { sendTelegramMessage } from '@/lib/telegram';
 
 const RUBROS_PERMITIDOS = new Set([
   'picanteria',
@@ -137,6 +138,16 @@ export async function POST(req: NextRequest) {
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
+
+  await sendTelegramMessage(
+    `🏪 <b>Nuevo comercio pendiente</b>\n<b>Nombre:</b> ${nombre}\n<b>Rubro:</b> ${rubro}\n<b>Ref:</b> ${precioReferencia || '-'}\n<b>ID:</b> <code>${data.id}</code>`,
+    [
+      [
+        { text: '✅ Activar', callback_data: `com_ok:${data.id}` },
+        { text: '🗑️ Eliminar', callback_data: `com_del:${data.id}` },
+      ],
+    ]
+  ).catch(() => {});
 
   return NextResponse.json({ ok: true, comercio: data }, { status: 201 });
 }
