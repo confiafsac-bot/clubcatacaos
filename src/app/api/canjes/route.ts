@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { esCodigoPaseValido, normalizarCodigoPase } from '@/lib/pase-qr';
 
 function getSupabaseAdmin(): SupabaseClient | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
@@ -21,10 +22,18 @@ export async function GET(req: NextRequest) {
   }
 
   const { searchParams } = new URL(req.url);
-  const codigo = searchParams.get('codigo')?.trim().toUpperCase();
+  const rawCodigo = searchParams.get('codigo');
   const comercioId = searchParams.get('comercio_id')?.trim();
 
-  if (codigo) {
+  if (rawCodigo !== null) {
+    const codigo = normalizarCodigoPase(rawCodigo);
+    if (!esCodigoPaseValido(codigo)) {
+      return NextResponse.json(
+        { error: 'Formato de pase inválido. Usa algo como CC-94821.' },
+        { status: 400 }
+      );
+    }
+
     const { data: pase, error } = await supabase
       .from('pases_qr')
       .select('*')
@@ -36,7 +45,7 @@ export async function GET(req: NextRequest) {
     }
     if (!pase) {
       return NextResponse.json(
-        { error: 'Pase QR no encontrado.' },
+        { error: `Pase QR ${codigo} no encontrado.` },
         { status: 404 }
       );
     }
@@ -73,14 +82,14 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const codigo = String(body.codigo ?? '').trim().toUpperCase();
+    const codigo = normalizarCodigoPase(String(body.codigo ?? ''));
     const comercioId = String(body.comercio_id ?? '').trim();
     const montoOriginal = Number(body.monto_original ?? body.monto ?? 0);
     const descuentoPct = Number(body.descuento_pct ?? 10);
 
-    if (!codigo || !comercioId) {
+    if (!esCodigoPaseValido(codigo) || !comercioId) {
       return NextResponse.json(
-        { error: 'Faltan codigo o comercio_id.' },
+        { error: 'Código de pase inválido o falta comercio_id.' },
         { status: 400 }
       );
     }
@@ -92,7 +101,35 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const pct = Math.min(Math.max(Number.isFinite(descuentoPct) ? descuentoPct : 10, 0), 50);
+    // Verificar existencia y estado del pase antes de registrar el canje
+    const { data: pase, error: paseError } = await supabase
+      .from('pases_qr')
+      .select('codigo, estado')
+      .eq('codigo', codigo)
+      .maybeSingle();
+
+    if (paseError) {
+      return NextResponse.json({ error: paseError.message }, { status: 500 });
+    }
+    if (!pase) {
+      return NextResponse.json(
+        { error: `El pase ${codigo} no existe.` },
+        { status: 404 }
+      );
+    }
+
+    const estado = String(pase.estado || 'activo').toLowerCase();
+    if (estado === 'bloqueado' || estado === 'revocado' || estado === 'vencido') {
+      return NextResponse.json(
+        { error: `El pase ${codigo} está ${estado}.` },
+        { status: 409 }
+      );
+    }
+
+    const pct = Math.min(
+      Math.max(Number.isFinite(descuentoPct) ? descuentoPct : 10, 0),
+      50
+    );
     const montoDescuento = Number(((montoOriginal * pct) / 100).toFixed(2));
     const montoFinal = Number((montoOriginal - montoDescuento).toFixed(2));
 
