@@ -4,8 +4,9 @@ import Link from 'next/link';
 type Props = {
   codigoInicial?: string;
 };
+type PlanKey = 'quincenal_5' | 'mensual_5';
 export default function PasaporteFormulario({ codigoInicial }: Props) {
-  const [plan, setPlan] = useState<'semanal' | 'anual'>('semanal');
+  const [plan, setPlan] = useState<PlanKey>('quincenal_5');
   const [nombre, setNombre] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
   const [operacion, setOperacion] = useState('');
@@ -15,8 +16,12 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
   const [resultado, setResultado] = useState<{
     codigoRef: string;
     monto: number;
+    vigenciaTexto: string;
   } | null>(null);
-  const monto = plan === 'anual' ? 60 : 15;
+  const monto = 5;
+  const vigenciaDias = plan === 'quincenal_5' ? 15 : 30;
+  const vigenciaTexto =
+    plan === 'quincenal_5' ? '15 días (visita)' : '1 mes recurrente (S/ 60/año)';
   async function manejarEnvio(e: FormEvent) {
     e.preventDefault();
     setError('');
@@ -33,6 +38,7 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
           referencia_id: refFinal,
           codigo_ref: refFinal,
           monto,
+          vigencia_dias: vigenciaDias,
           medio_pago: 'yape_plin',
           numero_operacion: operacion.trim() || undefined,
           nombre: nombre.trim(),
@@ -46,7 +52,7 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
         setEnviando(false);
         return;
       }
-      setResultado({ codigoRef: refFinal, monto });
+      setResultado({ codigoRef: refFinal, monto, vigenciaTexto });
     } catch {
       setError('Error de conexión. Intenta nuevamente.');
     } finally {
@@ -61,8 +67,8 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
         </div>
         <h2 className="text-lg font-bold text-white">Solicitud enviada</h2>
         <p className="text-xs text-slate-300">
-          Tu pago de <strong>S/ {resultado.monto.toFixed(2)}</strong> para el
-          código{' '}
+          Tu pago de <strong>S/ {resultado.monto.toFixed(2)}</strong> (
+          {resultado.vigenciaTexto}) para el código{' '}
           <span className="font-mono text-emerald-400">
             {resultado.codigoRef}
           </span>{' '}
@@ -88,34 +94,34 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
       <div>
         <h1 className="text-lg font-bold text-white">Activa tu Pasaporte</h1>
         <p className="text-xs text-slate-400">
-          Elige tu plan, realiza tu Yape/Plin y envía tu comprobante para
-          activación inmediata.
+          Acceso masivo en los 10 comercios aliados de Catacaos. Paga por
+          Yape/Plin y envía tu comprobante.
         </p>
       </div>
       <div className="grid grid-cols-2 gap-2">
         <button
           type="button"
-          onClick={() => setPlan('semanal')}
+          onClick={() => setPlan('quincenal_5')}
           className={`rounded-2xl border p-3 text-left transition ${
-            plan === 'semanal'
+            plan === 'quincenal_5'
               ? 'border-emerald-400 bg-emerald-500/15 text-white'
               : 'border-slate-700 bg-slate-900/60 text-slate-300'
           }`}
         >
-          <p className="text-xs font-semibold">Pase Semanal</p>
-          <p className="text-lg font-bold text-emerald-400">S/ 15</p>
+          <p className="text-xs font-semibold">15 días (Visita)</p>
+          <p className="text-lg font-bold text-emerald-400">S/ 5</p>
         </button>
         <button
           type="button"
-          onClick={() => setPlan('anual')}
+          onClick={() => setPlan('mensual_5')}
           className={`rounded-2xl border p-3 text-left transition ${
-            plan === 'anual'
+            plan === 'mensual_5'
               ? 'border-emerald-400 bg-emerald-500/15 text-white'
               : 'border-slate-700 bg-slate-900/60 text-slate-300'
           }`}
         >
-          <p className="text-xs font-semibold">Pase Anual</p>
-          <p className="text-lg font-bold text-emerald-400">S/ 60</p>
+          <p className="text-xs font-semibold">Mensual (S/ 60/año)</p>
+          <p className="text-lg font-bold text-emerald-400">S/ 5/mes</p>
         </button>
       </div>
       <div className="space-y-3">

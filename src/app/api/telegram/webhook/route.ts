@@ -149,10 +149,28 @@ export async function POST(req: NextRequest) {
   }
   if (aprobar) {
     if (pago.tipo === 'socio_pase') {
-      await supabase
-        .from('pases')
-        .update({ estado: 'activo' })
-        .eq('id', pago.referencia_id);
+      const ahora = new Date();
+      const venceEn = new Date(ahora);
+      venceEn.setDate(venceEn.getDate() + 15); // 15 días por defecto para pase masivo
+
+      const payloadActivacion = {
+        activo: true,
+        activado_en: ahora.toISOString(),
+        vence_en: venceEn.toISOString(),
+      };
+
+      const { data: updatedById } = await supabase
+        .from('pases_qr')
+        .update(payloadActivacion)
+        .eq('id', pago.referencia_id)
+        .select('id');
+
+      if (!updatedById || updatedById.length === 0) {
+        await supabase
+          .from('pases_qr')
+          .update(payloadActivacion)
+          .eq('codigo', pago.codigo_ref || pago.referencia_id);
+      }
     } else if (pago.tipo === 'comercio_mensualidad') {
       await supabase
         .from('comercios')
