@@ -1,17 +1,13 @@
 import Link from 'next/link';
 import { Suspense } from 'react';
-import { ComerciosClient } from '@/components/ComerciosClient';
+import { BrandLogo, ComerciosClient } from '@/components/ComerciosClient';
 
 export default function HomePage() {
   return (
     <main className="mx-auto max-w-5xl px-4 pt-6 pb-24 space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
         <div className="flex items-center gap-3">
-          <img
-            src="/club-catacaos.png"
-            alt="Club Catacaos"
-            className="h-11 w-11 rounded-xl object-cover border border-slate-700"
-          />
+          <BrandLogo />
           <div>
             <h1 className="text-xl font-bold text-white">Club Catacaos</h1>
             <p className="text-xs text-slate-400">
