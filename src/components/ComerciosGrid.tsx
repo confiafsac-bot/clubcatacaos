@@ -1,142 +1,160 @@
-import Link from 'next/link';
-import { Suspense } from 'react';
-import { connection } from 'next/server';
+'use client';
 
-type Comercio = {
+import Link from 'next/link';
+import { useMemo, useState } from 'react';
+
+export type ComercioItem = {
   id: string;
   nombre: string;
-  rubro: string;
+  rubro?: string | null;
   whatsapp?: string | null;
   precio_referencia?: string | null;
   direccion?: string | null;
   descripcion?: string | null;
   logo_url?: string | null;
   fotos_urls?: string[] | null;
-  verificado?: boolean;
-  estado_pago?: string;
+  verificado?: boolean | null;
+  estado_pago?: string | null;
 };
 
-async function getComercios(): Promise<Comercio[]> {
-  await connection();
+type Props = {
+  comercios: ComercioItem[];
+};
 
-  const baseUrl =
-    process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
-    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000');
+const FILTROS = [
+  { key: 'todos', label: 'Todos' },
+  { key: 'picanteria', label: 'Picanterías' },
+  { key: 'artesania', label: 'Artesanía' },
+  { key: 'hospedaje', label: 'Hoteles' },
+  { key: 'tour', label: 'Tours' },
+  { key: 'otro', label: 'Otros' },
+];
 
-  try {
-    const res = await fetch(`${baseUrl}/api/comercios`, { cache: 'no-store' });
-    if (!res.ok) return [];
-    const data = (await res.json()) as { comercios?: Comercio[] };
-    return (data.comercios ?? []).filter((c) => c.verificado !== false);
-  } catch {
-    return [];
-  }
-}
+export function ComerciosGrid({ comercios }: Props) {
+  const [rubroActivo, setRubroActivo] = useState('todos');
 
-async function ComerciosGrid() {
-  const comercios = await getComercios();
+  const filtrados = useMemo(() => {
+    if (rubroActivo === 'todos') return comercios;
+    return comercios.filter(
+      (c) => (c.rubro || 'otro').toLowerCase() === rubroActivo
+    );
+  }, [comercios, rubroActivo]);
 
   return (
-    <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-      {comercios.map((c) => {
-        const foto = c.fotos_urls?.[0] || c.logo_url || '/club-catacaos.png';
-        return (
-          <article
-            key={c.id}
-            className="overflow-hidden rounded-2xl border border-slate-800 bg-[#101926] flex flex-col"
-          >
-            <img
-              src={foto}
-              alt={c.nombre}
-              className="h-40 w-full object-cover bg-slate-900"
-            />
-            <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-              <div>
-                <span className="text-[11px] uppercase tracking-wider text-emerald-400 font-semibold">
-                  {c.rubro}
-                </span>
-                <h2 className="text-base font-bold text-white mt-0.5">{c.nombre}</h2>
-                {c.descripcion && (
-                  <p className="text-xs text-slate-300 mt-1 line-clamp-2">{c.descripcion}</p>
-                )}
-                {c.direccion && (
-                  <p className="text-[11px] text-slate-400 mt-1">{c.direccion}</p>
-                )}
-              </div>
+    <div className="space-y-4">
+      <div className="flex flex-wrap gap-2">
+        {FILTROS.map((f) => {
+          const active = rubroActivo === f.key;
+          return (
+            <button
+              key={f.key}
+              type="button"
+              onClick={() => setRubroActivo(f.key)}
+              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                active
+                  ? 'bg-teal-400 text-slate-950'
+                  : 'border border-slate-700 bg-[#111c23] text-slate-300 hover:border-slate-500'
+              }`}
+            >
+              {f.label}
+            </button>
+          );
+        })}
+      </div>
 
-              <div className="flex items-center justify-between text-xs border-t border-slate-800 pt-2.5">
-                <span className="text-slate-300 font-medium">
-                  {c.precio_referencia || 'Consultar'}
-                </span>
-                {c.whatsapp && (
-                  <a
-                    href={`https://wa.me/${c.whatsapp.replace(/\D/g, '')}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-emerald-400 hover:underline font-semibold"
-                  >
-                    WhatsApp
-                  </a>
-                )}
-              </div>
-            </div>
-          </article>
-        );
-      })}
-    </section>
-  );
-}
-
-function ComerciosSkeleton() {
-  return (
-    <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-      {[0, 1, 2].map((n) => (
-        <div
-          key={n}
-          className="h-64 rounded-2xl border border-slate-800 bg-[#101926] animate-pulse"
-        />
-      ))}
-    </section>
-  );
-}
-
-export default function HomePage() {
-  return (
-    <main className="mx-auto max-w-5xl px-4 pt-6 pb-24 space-y-6">
-      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
-        <div className="flex items-center gap-3">
-          <img
-            src="/club-catacaos.png"
-            alt="Club Catacaos"
-            className="h-11 w-11 rounded-xl object-cover border border-slate-700"
-          />
-          <div>
-            <h1 className="text-xl font-bold text-white">Club Catacaos</h1>
-            <p className="text-xs text-slate-400">
-              Directorio verificado · Picanterías, artesanía y rutas
-            </p>
-          </div>
+      {filtrados.length === 0 ? (
+        <div className="rounded-2xl border border-slate-800 bg-[#111c23] p-6 text-center text-sm text-slate-400">
+          No hay comercios en este rubro todavía.
         </div>
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {filtrados.map((comercio) => {
+            const portada =
+              comercio.fotos_urls?.[0] || comercio.logo_url || null;
+            const tieneLogoDistinto =
+              Boolean(comercio.logo_url) && comercio.logo_url !== portada;
 
-        <div className="flex items-center gap-2">
-          <Link
-            href="/pasaporte?codigo=CC-2026-8841"
-            className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
-          >
-            Pasaporte QR
-          </Link>
-          <Link
-            href="/afiliar"
-            className="rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-300"
-          >
-            Afiliar negocio
-          </Link>
+            return (
+              <Link
+                key={comercio.id}
+                href={`/comercios/${comercio.id}`}
+                className="group overflow-hidden rounded-2xl border border-slate-800 bg-[#111c23] transition hover:border-teal-400/60"
+              >
+                <div className="relative h-40 w-full bg-[#070c12]">
+                  {portada ? (
+                    <img
+                      src={portada}
+                      alt={comercio.nombre}
+                      onError={(e) => {
+                        e.currentTarget.style.display = 'none';
+                      }}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-xs text-slate-500">
+                      Sin portada
+                    </div>
+                  )}
+
+                  {comercio.logo_url && (
+                    <div
+                      className={`absolute bottom-2.5 left-3 flex h-12 w-12 items-center justify-center overflow-hidden rounded-xl border-2 border-[#111c23] bg-slate-950 shadow ${
+                        tieneLogoDistinto ? 'ring-1 ring-teal-400/50' : ''
+                      }`}
+                    >
+                      <img
+                        src={comercio.logo_url}
+                        alt={`Logo ${comercio.nombre}`}
+                        onError={(e) => {
+                          const parent = e.currentTarget.parentElement;
+                          if (parent) parent.style.display = 'none';
+                        }}
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-2 p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-teal-300">
+                      {comercio.rubro || 'otro'}
+                    </span>
+                    {comercio.verificado && (
+                      <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                        Verificado
+                      </span>
+                    )}
+                  </div>
+
+                  <h3 className="text-base font-bold text-white group-hover:text-teal-300">
+                    {comercio.nombre}
+                  </h3>
+
+                  {comercio.direccion && (
+                    <p className="line-clamp-1 text-xs text-slate-400">
+                      {comercio.direccion}
+                    </p>
+                  )}
+
+                  {comercio.descripcion && (
+                    <p className="line-clamp-2 text-xs text-slate-300">
+                      {comercio.descripcion}
+                    </p>
+                  )}
+
+                  <div className="flex items-center justify-between pt-1 text-xs text-slate-400">
+                    <span>{comercio.precio_referencia || 'Consultar'}</span>
+                    <span className="font-semibold text-teal-300">
+                      Ver ficha →
+                    </span>
+                  </div>
+                </div>
+              </Link>
+            );
+          })}
         </div>
-      </header>
-
-      <Suspense fallback={<ComerciosSkeleton />}>
-        <ComerciosGrid />
-      </Suspense>
-    </main>
+      )}
+    </div>
   );
 }

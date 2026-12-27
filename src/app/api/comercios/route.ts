@@ -10,6 +10,20 @@ const RUBROS_PERMITIDOS = new Set([
   'otro',
 ]);
 
+const ALIAS_RUBRO: Record<string, string> = {
+  otros: 'otro',
+  otro: 'otro',
+  hoteles: 'hospedaje',
+  hotel: 'hospedaje',
+  hospedaje: 'hospedaje',
+  picanterias: 'picanteria',
+  picanteria: 'picanteria',
+  artesanias: 'artesania',
+  artesania: 'artesania',
+  tours: 'tour',
+  tour: 'tour',
+};
+
 type ComercioBody = {
   nombre?: string;
   rubro?: string;
@@ -96,7 +110,10 @@ export async function POST(req: NextRequest) {
   }
 
   const nombre = (body.nombre || '').trim();
-  const rubro = (body.rubro || body.categoria || 'otro').trim().toLowerCase();
+  const rubroRaw = (body.rubro || body.categoria || 'otro')
+    .trim()
+    .toLowerCase();
+  const rubro = ALIAS_RUBRO[rubroRaw] ?? rubroRaw;
   const whatsapp = (body.whatsapp || body.telefono || '').trim() || null;
   const precioReferencia =
     (body.precio_referencia || body.rango_precios || '').trim() || null;
