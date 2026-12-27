@@ -1,10 +1,5 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 const TIPOS_PERMITIDOS = new Set([
   'image/jpeg',
@@ -14,7 +9,25 @@ const TIPOS_PERMITIDOS = new Set([
 
 const MAX_BYTES = 4 * 1024 * 1024; // 4 MB
 
+function getSupabaseAdmin(): SupabaseClient | null {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (!url || !serviceKey) return null;
+
+  return createClient(url, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
 export async function POST(req: Request) {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) {
+    return NextResponse.json(
+      { error: 'Falta configurar Supabase en el servidor.' },
+      { status: 500 }
+    );
+  }
+
   try {
     const formData = await req.formData();
     const file = formData.get('file');
@@ -41,7 +54,12 @@ export async function POST(req: Request) {
       );
     }
 
-    const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
+    const ext =
+      file.type === 'image/png'
+        ? 'png'
+        : file.type === 'image/webp'
+          ? 'webp'
+          : 'jpg';
     const carpeta = tipo === 'logo' ? 'logos' : 'portadas';
     const ruta = `${carpeta}/${Date.now()}-${crypto.randomUUID()}.${ext}`;
 

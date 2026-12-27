@@ -1,22 +1,34 @@
-import { NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { NextRequest, NextResponse } from 'next/server';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+function getSupabaseAdmin(): SupabaseClient | null {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (!url || !serviceKey) return null;
 
-export async function GET(req: Request) {
+  return createClient(url, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
+export async function GET(req: NextRequest) {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) {
+    return NextResponse.json(
+      { error: 'Falta configurar Supabase en el servidor.' },
+      { status: 500 }
+    );
+  }
+
   const { searchParams } = new URL(req.url);
-  const codigo = searchParams.get("codigo")?.trim().toUpperCase();
-  const comercioId = searchParams.get("comercio_id")?.trim();
+  const codigo = searchParams.get('codigo')?.trim().toUpperCase();
+  const comercioId = searchParams.get('comercio_id')?.trim();
 
-  // 1) Validación de un pase específico por código QR / Identicard
   if (codigo) {
     const { data: pase, error } = await supabase
-      .from("pases_qr")
-      .select("id, codigo, nombre_titular, origen, estado, descuento_pct, created_at")
-      .eq("codigo", codigo)
+      .from('pases_qr')
+      .select('*')
+      .eq('codigo', codigo)
       .maybeSingle();
 
     if (error) {
@@ -24,7 +36,7 @@ export async function GET(req: Request) {
     }
     if (!pase) {
       return NextResponse.json(
-        { error: "Código Identicard no encontrado." },
+        { error: 'Pase QR no encontrado.' },
         { status: 404 }
       );
     }
@@ -32,100 +44,79 @@ export async function GET(req: Request) {
     return NextResponse.json({ pase });
   }
 
-  // 2) Historial + métricas del mes
   let query = supabase
-    .from("canjes")
-    .select("id, codigo_pase, nombre_titular, monto_bruto, descuento_pct, descuento_monto, monto_neto, created_at")
-    .order("created_at", { ascending: false })
+    .from('canjes')
+    .select('*')
+    .order('created_at', { ascending: false })
     .limit(50);
 
   if (comercioId) {
-    query = query.eq("comercio_id", comercioId);
+    query = query.eq('comercio_id', comercioId);
   }
 
-  const { data: historial, error } = await query;
-
+  const { data: canjes, error } = await query;
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
-  const ahora = new Date();
-  const inicioMes = new Date(ahora.getFullYear(), ahora.getMonth(), 1).toISOString();
-  const redencionesMes = (historial ?? []).filter(
-    (c) => c.created_at >= inicioMes
-  ).length;
-
-  return NextResponse.json({
-    historial: historial ?? [],
-    kpis: {
-      redencionesMes,
-    },
-  });
+  return NextResponse.json({ canjes: canjes ?? [] });
 }
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) {
+    return NextResponse.json(
+      { error: 'Falta configurar Supabase en el servidor.' },
+      { status: 500 }
+    );
+  }
+
   try {
     const body = await req.json();
-    const codigo = String(body.codigo ?? "").trim().toUpperCase();
-    const comercioId = body.comercio_id ? String(body.comercio_id) : null;
-    const montoBruto = Number(body.monto_bruto);
-    const aplicarDescuento = Boolean(body.aplicar_descuento);
+    const codigo = String(body.codigo ?? '').trim().toUpperCase();
+    const comercioId = String(body.comercio_id ?? '').trim();
+    const montoOriginal = Number(body.monto_original ?? body.monto ?? 0);
+    const descuentoPct = Number(body.descuento_pct ?? 10);
 
-    if (!codigo || !Number.isFinite(montoBruto) || montoBruto <= 0) {
+    if (!codigo || !comercioId) {
       return NextResponse.json(
-        { error: "Código o monto inválido." },
+        { error: 'Faltan codigo o comercio_id.' },
         { status: 400 }
       );
     }
 
-    // Verificar pase en servidor
-    const { data: pase, error: paseError } = await supabase
-      .from("pases_qr")
-      .select("id, codigo, nombre_titular, estado, descuento_pct")
-      .eq("codigo", codigo)
-      .maybeSingle();
-
-    if (paseError || !pase) {
+    if (!Number.isFinite(montoOriginal) || montoOriginal <= 0) {
       return NextResponse.json(
-        { error: "El pase no existe o no pudo verificarse." },
-        { status: 404 }
+        { error: 'Monto inválido.' },
+        { status: 400 }
       );
     }
 
-    if (pase.estado !== "activo") {
-      return NextResponse.json(
-        { error: `El pase no está activo (estado: ${pase.estado}).` },
-        { status: 409 }
-      );
-    }
+    const pct = Math.min(Math.max(Number.isFinite(descuentoPct) ? descuentoPct : 10, 0), 50);
+    const montoDescuento = Number(((montoOriginal * pct) / 100).toFixed(2));
+    const montoFinal = Number((montoOriginal - montoDescuento).toFixed(2));
 
-    const descuentoPct = aplicarDescuento ? Number(pase.descuento_pct ?? 10) : 0;
-    const descuentoMonto = Number(((montoBruto * descuentoPct) / 100).toFixed(2));
-    const montoNeto = Number((montoBruto - descuentoMonto).toFixed(2));
-
-    const { data: canje, error: insertError } = await supabase
-      .from("canjes")
+    const { data: canje, error } = await supabase
+      .from('canjes')
       .insert({
-        pase_id: pase.id,
+        codigo_pase: codigo,
         comercio_id: comercioId,
-        codigo_pase: pase.codigo,
-        nombre_titular: pase.nombre_titular,
-        monto_bruto: montoBruto,
-        descuento_pct: descuentoPct,
-        descuento_monto: descuentoMonto,
-        monto_neto: montoNeto,
+        monto_original: montoOriginal,
+        descuento_pct: pct,
+        monto_descuento: montoDescuento,
+        monto_final: montoFinal,
       })
-      .select()
+      .select('*')
       .single();
 
-    if (insertError) {
-      return NextResponse.json({ error: insertError.message }, { status: 500 });
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
     return NextResponse.json({ ok: true, canje }, { status: 201 });
   } catch {
     return NextResponse.json(
-      { error: "No se pudo procesar la redención." },
+      { error: 'JSON inválido en la solicitud.' },
       { status: 400 }
     );
   }

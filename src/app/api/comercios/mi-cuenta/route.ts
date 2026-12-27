@@ -1,12 +1,25 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+function getSupabaseAdmin(): SupabaseClient | null {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (!url || !serviceKey) return null;
+
+  return createClient(url, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
 
 export async function GET(req: Request) {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) {
+    return NextResponse.json(
+      { error: 'Falta configurar Supabase en el servidor.' },
+      { status: 500 }
+    );
+  }
+
   const { searchParams } = new URL(req.url);
   const id = searchParams.get('id')?.trim();
 
@@ -19,7 +32,9 @@ export async function GET(req: Request) {
 
   const { data: comercio, error } = await supabase
     .from('comercios')
-    .select('id, nombre, categoria, direccion, horario, rango_precios, descuento_pct, estado_abierto, activo')
+    .select(
+      'id, nombre, rubro, whatsapp, precio_referencia, direccion, descripcion, logo_url, fotos_urls, verificado, estado_pago'
+    )
     .eq('id', id)
     .maybeSingle();
 
@@ -37,6 +52,14 @@ export async function GET(req: Request) {
 }
 
 export async function PATCH(req: Request) {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) {
+    return NextResponse.json(
+      { error: 'Falta configurar Supabase en el servidor.' },
+      { status: 500 }
+    );
+  }
+
   try {
     const body = await req.json();
     const id = String(body.id ?? '').trim();
@@ -50,31 +73,37 @@ export async function PATCH(req: Request) {
 
     const updates: Record<string, unknown> = {};
 
-    if (typeof body.estado_abierto === 'boolean') {
-      updates.estado_abierto = body.estado_abierto;
+    if (typeof body.nombre === 'string' && body.nombre.trim()) {
+      updates.nombre = body.nombre.trim();
     }
-    if (typeof body.horario === 'string') {
-      updates.horario = body.horario.trim();
+    if (typeof body.direccion === 'string') {
+      updates.direccion = body.direccion.trim() || null;
     }
-    if (typeof body.rango_precios === 'string') {
-      updates.rango_precios = body.rango_precios.trim();
+    if (typeof body.whatsapp === 'string') {
+      updates.whatsapp = body.whatsapp.trim() || null;
     }
-    if (body.descuento_pct !== undefined) {
-      const pct = Number(body.descuento_pct);
-      if (!Number.isFinite(pct) || pct < 0 || pct > 50) {
-        return NextResponse.json(
-          { error: 'El descuento debe estar entre 0% y 50%.' },
-          { status: 400 }
-        );
-      }
-      updates.descuento_pct = pct;
+    if (typeof body.descripcion === 'string') {
+      updates.descripcion = body.descripcion.trim() || null;
+    }
+    if (typeof body.precio_referencia === 'string') {
+      updates.precio_referencia = body.precio_referencia.trim() || null;
+    }
+    if (typeof body.logo_url === 'string' || body.logo_url === null) {
+      updates.logo_url = body.logo_url ? body.logo_url.trim() : null;
+    }
+    if (Array.isArray(body.fotos_urls)) {
+      updates.fotos_urls = body.fotos_urls
+        .filter((u: unknown): u is string => typeof u === 'string' && u.trim().length > 0)
+        .map((u: string) => u.trim());
     }
 
     const { data: comercio, error } = await supabase
       .from('comercios')
       .update(updates)
       .eq('id', id)
-      .select('id, nombre, categoria, direccion, horario, rango_precios, descuento_pct, estado_abierto, activo')
+      .select(
+        'id, nombre, rubro, whatsapp, precio_referencia, direccion, descripcion, logo_url, fotos_urls, verificado, estado_pago'
+      )
       .single();
 
     if (error) {
