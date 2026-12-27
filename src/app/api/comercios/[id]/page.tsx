@@ -1,5 +1,4 @@
-@'
-import Link from 'next/link';
+node -e "const fs = require('fs'); const p = 'src/app/comercios/[id]/page.tsx'; const code = \`import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { connection } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
@@ -45,90 +44,90 @@ async function ComercioDetalleContenido({
       )
     : [];
   const portada = fotos[0] || comercio.logo_url || null;
-  const whatsappLimpio = (comercio.whatsapp || '').replace(/\D/g, '');
+  const whatsappLimpio = (comercio.whatsapp || '').replace(/\\D/g, '');
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
-      <div className="flex items-center justify-between gap-4">
+    <div className='mx-auto max-w-3xl space-y-6'>
+      <div className='flex items-center justify-between gap-4'>
         <Link
-          href="/"
-          className="rounded-xl border border-slate-700 bg-[#111c23] px-3 py-2 text-xs font-semibold text-slate-200 hover:border-teal-400"
+          href='/'
+          className='rounded-xl border border-slate-700 bg-[#111c23] px-3 py-2 text-xs font-semibold text-slate-200 hover:border-teal-400'
         >
           ← Volver al directorio
         </Link>
 
         <Link
-          href={`/validar?comercio_id=${encodeURIComponent(comercio.id)}`}
-          className="rounded-xl border border-teal-400/50 bg-teal-500/15 px-3 py-2 text-xs font-semibold text-teal-200 hover:bg-teal-500/25"
+          href={\`/validar?comercio_id=\${encodeURIComponent(comercio.id)}\`}
+          className='rounded-xl border border-teal-400/50 bg-teal-500/15 px-3 py-2 text-xs font-semibold text-teal-200 hover:bg-teal-500/25'
         >
           Intranet / Validar QR
         </Link>
       </div>
 
-      <section className="overflow-hidden rounded-3xl border border-slate-800 bg-[#111c23]">
-        <div className="relative h-60 w-full bg-[#070c12]">
+      <section className='overflow-hidden rounded-3xl border border-slate-800 bg-[#111c23]'>
+        <div className='relative h-60 w-full bg-[#070c12]'>
           {portada ? (
             <img
               src={portada}
               alt={comercio.nombre}
-              className="h-full w-full object-cover"
+              className='h-full w-full object-cover'
             />
           ) : (
-            <div className="flex h-full w-full items-center justify-center text-sm text-slate-500">
+            <div className='flex h-full w-full items-center justify-center text-sm text-slate-500'>
               Sin foto de portada
             </div>
           )}
         </div>
 
-        <div className="space-y-4 p-6">
-          <div className="flex flex-wrap items-center gap-4">
+        <div className='space-y-4 p-6'>
+          <div className='flex flex-wrap items-center gap-4'>
             {comercio.logo_url && (
               <img
                 src={comercio.logo_url}
-                alt={`Logo ${comercio.nombre}`}
-                className="h-20 w-20 rounded-2xl border border-slate-700 bg-slate-950 object-cover"
+                alt={\`Logo \${comercio.nombre}\`}
+                className='h-20 w-20 rounded-2xl border border-slate-700 bg-slate-950 object-cover'
               />
             )}
 
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold uppercase tracking-wider text-teal-300">
+            <div className='space-y-1'>
+              <div className='flex items-center gap-2'>
+                <span className='text-xs font-semibold uppercase tracking-wider text-teal-300'>
                   {comercio.rubro || 'otro'}
                 </span>
                 {comercio.verificado && (
-                  <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+                  <span className='rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300'>
                     Verificado
                   </span>
                 )}
               </div>
-              <h1 className="text-2xl font-bold text-white">
+              <h1 className='text-2xl font-bold text-white'>
                 {comercio.nombre}
               </h1>
-              <p className="text-sm text-slate-400">
+              <p className='text-sm text-slate-400'>
                 {comercio.direccion || 'Catacaos, Piura'}
               </p>
             </div>
           </div>
 
           {comercio.descripcion && (
-            <p className="rounded-2xl border border-slate-800 bg-[#0b1318] p-4 text-sm leading-relaxed text-slate-200">
+            <p className='rounded-2xl border border-slate-800 bg-[#0b1318] p-4 text-sm leading-relaxed text-slate-200'>
               {comercio.descripcion}
             </p>
           )}
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className='flex flex-wrap items-center gap-3'>
             {comercio.precio_referencia && (
-              <span className="rounded-xl border border-slate-700 bg-[#0b1318] px-3.5 py-2 text-sm text-slate-200">
+              <span className='rounded-xl border border-slate-700 bg-[#0b1318] px-3.5 py-2 text-sm text-slate-200'>
                 Referencia: <strong>{comercio.precio_referencia}</strong>
               </span>
             )}
 
             {whatsappLimpio && (
               <a
-                href={`https://wa.me/${whatsappLimpio}`}
-                target="_blank"
-                rel="noreferrer"
-                className="rounded-xl bg-teal-400 px-4 py-2 text-sm font-bold text-slate-950 hover:bg-teal-300"
+                href={\`https://wa.me/\${whatsappLimpio}\`}
+                target='_blank'
+                rel='noreferrer'
+                className='rounded-xl bg-teal-400 px-4 py-2 text-sm font-bold text-slate-950 hover:bg-teal-300'
               >
                 Contactar por WhatsApp
               </a>
@@ -146,10 +145,10 @@ export default function ComercioDetallePage({
   params: Promise<{ id: string }>;
 }) {
   return (
-    <main className="min-h-screen bg-[#0b1318] px-4 py-8 text-white">
+    <main className='min-h-screen bg-[#0b1318] px-4 py-8 text-white'>
       <Suspense
         fallback={
-          <div className="mx-auto max-w-3xl text-sm text-slate-400">
+          <div className='mx-auto max-w-3xl text-sm text-slate-400'>
             Cargando ficha del comercio...
           </div>
         }
@@ -159,4 +158,4 @@ export default function ComercioDetallePage({
     </main>
   );
 }
-'@ | Set-Content -Path "src\app\comercios\[id]\page.tsx" -Encoding UTF8
+\`; fs.writeFileSync(p, code, 'utf8');"
