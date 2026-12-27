@@ -48,7 +48,7 @@ async function ComercioDetalleContenido({
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
           href="/"
           className="rounded-xl border border-slate-700 bg-[#111c23] px-3 py-2 text-xs font-semibold text-slate-200 hover:border-teal-400"
@@ -58,9 +58,9 @@ async function ComercioDetalleContenido({
 
         <Link
           href={`/validar?comercio_id=${encodeURIComponent(comercio.id)}`}
-          className="rounded-xl border border-teal-400/50 bg-teal-500/15 px-3 py-2 text-xs font-semibold text-teal-200 hover:bg-teal-500/25"
+          className="rounded-xl bg-teal-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-teal-300"
         >
-          Intranet / Validar QR
+          Validar QR
         </Link>
       </div>
 
@@ -127,7 +127,7 @@ async function ComercioDetalleContenido({
                 href={`https://wa.me/${whatsappLimpio}`}
                 target="_blank"
                 rel="noreferrer"
-                className="rounded-xl bg-teal-400 px-4 py-2 text-sm font-bold text-slate-950 hover:bg-teal-300"
+                className="rounded-xl border border-teal-400/50 bg-teal-500/15 px-4 py-2 text-sm font-semibold text-teal-200 hover:bg-teal-500/25"
               >
                 Contactar por WhatsApp
               </a>
