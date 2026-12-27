@@ -1,11 +1,17 @@
+@'
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { connection } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { Suspense } from 'react';
 
-async function ComercioDetalleContenido({ id }: { id: string }) {
+async function ComercioDetalleContenido({
+  paramsPromise,
+}: {
+  paramsPromise: Promise<{ id: string }>;
+}) {
   await connection();
+  const { id } = await paramsPromise;
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const key = (
@@ -134,13 +140,11 @@ async function ComercioDetalleContenido({ id }: { id: string }) {
   );
 }
 
-export default async function ComercioDetallePage({
+export default function ComercioDetallePage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const { id } = await params;
-
   return (
     <main className="min-h-screen bg-[#0b1318] px-4 py-8 text-white">
       <Suspense
@@ -150,8 +154,9 @@ export default async function ComercioDetallePage({
           </div>
         }
       >
-        <ComercioDetalleContenido id={id} />
+        <ComercioDetalleContenido paramsPromise={params} />
       </Suspense>
     </main>
   );
 }
+'@ | Set-Content -Path "src\app\comercios\[id]\page.tsx" -Encoding UTF8
