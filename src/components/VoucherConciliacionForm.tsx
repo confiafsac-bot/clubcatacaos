@@ -1,9 +1,11 @@
 ﻿'use client';
+
 import { useState } from 'react';
 import {
   enviarConciliacionPago,
   type TipoConciliacion,
 } from '@/lib/enviar-conciliacion';
+
 export function VoucherConciliacionForm({
   tipo,
   referenciaId,
@@ -25,9 +27,11 @@ export function VoucherConciliacionForm({
     tipo: 'ok' | 'err';
     texto: string;
   } | null>(null);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setEstadoMsg(null);
+
     if (!numeroOperacion.trim() && !voucherUrl.trim()) {
       setEstadoMsg({
         tipo: 'err',
@@ -35,6 +39,7 @@ export function VoucherConciliacionForm({
       });
       return;
     }
+
     setEnviando(true);
     try {
       const res = await enviarConciliacionPago({
@@ -46,21 +51,24 @@ export function VoucherConciliacionForm({
         numeroOperacion,
         voucherUrl,
       });
+
       if (!res.ok) {
         setEstadoMsg({ tipo: 'err', texto: res.error });
         return;
       }
+
       setEstadoMsg({
         tipo: 'ok',
         texto: res.telegramEnviado
-          ? `Voucher registrado (pendiente_conciliacion). Alerta enviada a Telegram para ${codigoRef}.`
-          : `Voucher registrado (pendiente_conciliacion). Revisa la configuración de Telegram en el servidor.`,
+          ? `Comprobante registrado. Alerta enviada a Telegram para ${codigoRef}.`
+          : `Comprobante registrado en revisión. Revisa la configuración de Telegram en el servidor.`,
       });
       onRegistrado?.('pendiente_conciliacion');
     } finally {
       setEnviando(false);
     }
   };
+
   return (
     <form
       onSubmit={handleSubmit}
@@ -74,6 +82,7 @@ export function VoucherConciliacionForm({
           {codigoRef}
         </span>
       </div>
+
       {estadoMsg && (
         <div
           className={`rounded-xl border px-3 py-2 text-xs ${
@@ -85,6 +94,7 @@ export function VoucherConciliacionForm({
           {estadoMsg.texto}
         </div>
       )}
+
       <div className="grid gap-2.5 sm:grid-cols-2">
         <select
           value={medioPago}
@@ -95,6 +105,7 @@ export function VoucherConciliacionForm({
           <option value="plin">Plin</option>
           <option value="transferencia">Transferencia</option>
         </select>
+
         <input
           value={numeroOperacion}
           onChange={(e) => setNumeroOperacion(e.target.value)}
@@ -102,6 +113,7 @@ export function VoucherConciliacionForm({
           className="rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-xs text-white outline-none focus:border-teal-400"
         />
       </div>
+
       <input
         type="url"
         value={voucherUrl}
@@ -109,6 +121,7 @@ export function VoucherConciliacionForm({
         placeholder="URL del comprobante (opcional si pusiste N° operación)"
         className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-xs text-white outline-none focus:border-teal-400"
       />
+
       <button
         type="submit"
         disabled={enviando}
