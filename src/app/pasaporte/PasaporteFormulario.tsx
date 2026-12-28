@@ -1,10 +1,15 @@
 ﻿'use client';
-import { useState, FormEvent, ChangeEvent } from 'react';
+
+import { useState, useEffect, FormEvent, ChangeEvent } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+
 type Props = {
   codigoInicial?: string;
 };
+
 type PlanKey = 'quincenal_5' | 'anual_50';
+
 const PLANES: Record<
   PlanKey,
   {
@@ -30,15 +35,30 @@ const PLANES: Record<
     planApi: 'anual_50',
   },
 };
+
 const TITULAR_COBRO = 'E. Nogrovejo';
 const CELULAR_COBRO = '955537731';
 const INSTRUCCION_PAGO = 'Plin / Yape a Otros Bancos - Banco Dale';
+const STORAGE_KEY = 'cc_codigo_qr';
+
+function guardarCodigoPersistente(codigo: string) {
+  const limpio = codigo.trim().toUpperCase().replace(/\s+/g, '-');
+  if (!limpio) return;
+  try {
+    localStorage.setItem(STORAGE_KEY, limpio);
+  } catch {
+    // Ignorar si localStorage no está disponible
+  }
+  document.cookie = `${STORAGE_KEY}=${encodeURIComponent(limpio)}; path=/; max-age=2592000; SameSite=Lax`;
+}
+
 export default function PasaporteFormulario({ codigoInicial }: Props) {
+  const router = useRouter();
   const [plan, setPlan] = useState<PlanKey>('quincenal_5');
   const [nombre, setNombre] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
   const [voucherFile, setVoucherFile] = useState<File | null>(null);
-  const [codigo] = useState(codigoInicial || '');
+  const [codigo, setCodigo] = useState(codigoInicial || '');
   const [copiado, setCopiado] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState('');
@@ -49,7 +69,29 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
     telegramEnviado: boolean;
     telegramError: string | null;
   } | null>(null);
+
+  useEffect(() => {
+    const inicial = codigoInicial?.trim().toUpperCase().replace(/\s+/g, '-') || '';
+    if (inicial) {
+      setCodigo(inicial);
+      guardarCodigoPersistente(inicial);
+      return;
+    }
+
+    try {
+      const guardado = localStorage.getItem(STORAGE_KEY)?.trim().toUpperCase();
+      if (guardado) {
+        setCodigo(guardado);
+        guardarCodigoPersistente(guardado);
+        router.replace(`/pasaporte?codigo=${encodeURIComponent(guardado)}`);
+      }
+    } catch {
+      // Ignorar si localStorage no está disponible
+    }
+  }, [codigoInicial, router]);
+
   const cfg = PLANES[plan];
+
   function manejarArchivo(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0] || null;
     if (!file) {
@@ -67,6 +109,7 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
     setError('');
     setVoucherFile(file);
   }
+
   async function copiarNumero() {
     try {
       await navigator.clipboard.writeText(CELULAR_COBRO);
@@ -76,6 +119,7 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
       setCopiado(false);
     }
   }
+
   async function manejarEnvio(e: FormEvent) {
     e.preventDefault();
     setError('');
@@ -87,6 +131,7 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
     const refFinal =
       codigo.trim().toUpperCase() ||
       `CC-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+
     try {
       const formData = new FormData();
       formData.append('tipo', 'socio_pase');
@@ -102,6 +147,7 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
       formData.append('plan', cfg.planApi);
       formData.append('notificar_telegram', 'true');
       formData.append('voucher', voucherFile);
+
       const res = await fetch('/api/pagos/conciliar', {
         method: 'POST',
         body: formData,
@@ -112,8 +158,15 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
         setEnviando(false);
         return;
       }
+
+      const refConfirmado = String(data?.codigo_ref || refFinal)
+        .trim()
+        .toUpperCase();
+      setCodigo(refConfirmado);
+      guardarCodigoPersistente(refConfirmado);
+
       setResultado({
-        codigoRef: data?.codigo_ref || refFinal,
+        codigoRef: refConfirmado,
         monto: cfg.monto,
         tituloPlan: cfg.titulo,
         telegramEnviado: Boolean(data?.telegram_enviado),
@@ -125,6 +178,7 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
       setEnviando(false);
     }
   }
+
   if (resultado) {
     return (
       <section className="rounded-3xl border border-emerald-500/40 bg-[#101926] p-5 space-y-4 text-center">
@@ -152,17 +206,19 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
       </section>
     );
   }
+
   return (
     <form
       onSubmit={manejarEnvio}
       className="rounded-3xl border border-slate-800 bg-[#101926] p-5 space-y-4"
     >
       <div>
-        <h1 className="text-lg font-bold text-white">Pasaporte</h1>
+        <h1 className="text-lg font-bold text-white">Carnet QR</h1>
         <p className="text-xs text-slate-400">
           Elige tu vigencia, paga y sube tu voucher.
         </p>
       </div>
+
       <div className="grid grid-cols-2 gap-2">
         {(Object.keys(PLANES) as PlanKey[]).map((key) => {
           const item = PLANES[key];
@@ -186,6 +242,7 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
           );
         })}
       </div>
+
       <div className="rounded-2xl border border-emerald-500/30 bg-emerald-950/25 p-3.5 space-y-1.5 text-xs">
         <p className="font-bold text-emerald-300">
           Pagos: {INSTRUCCION_PAGO}
@@ -206,6 +263,7 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
           Titular: <strong>{TITULAR_COBRO}</strong>
         </p>
       </div>
+
       <div className="space-y-3">
         <div>
           <label className="block text-xs text-slate-300 mb-1">
@@ -249,11 +307,13 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
           )}
         </div>
       </div>
+
       {error && (
         <p className="rounded-xl border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs text-rose-200">
           {error}
         </p>
       )}
+
       <button
         type="submit"
         disabled={enviando}

@@ -1,7 +1,9 @@
 ﻿import { Suspense } from 'react';
 import Link from 'next/link';
+import { cookies } from 'next/headers';
 import { createClient } from '@supabase/supabase-js';
 import PasaporteFormulario from './PasaporteFormulario';
+
 
 type PaseRecord = {
   id: string;
@@ -86,7 +88,14 @@ async function PasaporteContenido({
   searchParams: Promise<{ codigo?: string }>;
 }) {
   const params = await searchParams;
-  const codigoParam = params.codigo?.trim().toUpperCase().replace(/\s+/g, '-') || '';
+  const cookieStore = await cookies();
+  const codigoCookie = cookieStore.get('cc_codigo_qr')?.value || '';
+
+  const codigoParam = (params.codigo || codigoCookie || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, '-');
+
   const resultado = codigoParam ? await obtenerPase(codigoParam) : null;
   const pase = resultado?.pase ?? null;
   const nombreTitular = resultado?.nombreTitular || 'Miembro Club Catacaos';

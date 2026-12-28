@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 
 type Comercio = {
@@ -158,28 +159,35 @@ export function ComerciosClient() {
         <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {filtrados.map((c) => {
             const foto = c.fotos_urls?.[0] || c.logo_url || FALLBACK_LOGO_SVG;
+            const fichaHref = `/comercios/${encodeURIComponent(c.id)}`;
             return (
               <article
                 key={c.id}
-                className="overflow-hidden rounded-2xl border border-slate-800 bg-[#101926] flex flex-col"
+                className="group overflow-hidden rounded-2xl border border-slate-800 bg-[#101926] flex flex-col transition hover:border-emerald-400/60"
               >
-                <img
-                  src={foto}
-                  alt={c.nombre}
-                  onError={(e) => {
-                    const img = e.currentTarget;
-                    if (img.dataset.fallbackApplied) return;
-                    img.dataset.fallbackApplied = '1';
-                    img.src = FALLBACK_LOGO_SVG;
-                  }}
-                  className="h-40 w-full object-cover bg-slate-900"
-                />
+                <Link href={fichaHref} className="block overflow-hidden bg-slate-900">
+                  <img
+                    src={foto}
+                    alt={c.nombre}
+                    onError={(e) => {
+                      const img = e.currentTarget;
+                      if (img.dataset.fallbackApplied) return;
+                      img.dataset.fallbackApplied = '1';
+                      img.src = FALLBACK_LOGO_SVG;
+                    }}
+                    className="h-40 w-full object-cover transition group-hover:scale-[1.02]"
+                  />
+                </Link>
                 <div className="p-4 flex-1 flex flex-col justify-between gap-3">
                   <div>
                     <span className="text-[11px] uppercase tracking-wider text-emerald-400 font-semibold">
                       {c.rubro}
                     </span>
-                    <h2 className="text-base font-bold text-white mt-0.5">{c.nombre}</h2>
+                    <Link href={fichaHref} className="block">
+                      <h2 className="text-base font-bold text-white mt-0.5 group-hover:text-emerald-300">
+                        {c.nombre}
+                      </h2>
+                    </Link>
                     {c.descripcion && (
                       <p className="text-xs text-slate-300 mt-1 line-clamp-2">{c.descripcion}</p>
                     )}
@@ -188,20 +196,28 @@ export function ComerciosClient() {
                     )}
                   </div>
 
-                  <div className="flex items-center justify-between text-xs border-t border-slate-800 pt-2.5">
+                  <div className="flex items-center justify-between gap-2 text-xs border-t border-slate-800 pt-2.5">
                     <span className="text-slate-300 font-medium">
                       {c.precio_referencia || 'Consultar'}
                     </span>
-                    {c.whatsapp && (
-                      <a
-                        href={`https://wa.me/${c.whatsapp.replace(/\D/g, '')}`}
-                        target="_blank"
-                        rel="noreferrer"
+                    <div className="flex items-center gap-3">
+                      {c.whatsapp && (
+                        <a
+                          href={`https://wa.me/${c.whatsapp.replace(/\D/g, '')}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-slate-300 hover:text-emerald-300 font-medium"
+                        >
+                          WhatsApp
+                        </a>
+                      )}
+                      <Link
+                        href={fichaHref}
                         className="text-emerald-400 hover:underline font-semibold"
                       >
-                        WhatsApp
-                      </a>
-                    )}
+                        Ver ficha →
+                      </Link>
+                    </div>
                   </div>
                 </div>
               </article>
