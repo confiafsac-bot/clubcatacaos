@@ -1,201 +1,434 @@
-﻿import { Suspense } from 'react';
+﻿'use client';
+
 import Link from 'next/link';
-import { cookies } from 'next/headers';
-import { createClient } from '@supabase/supabase-js';
-import PasaporteFormulario from './PasaporteFormulario';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
+type PlanVigencia = '15d' | '365d';
 
-type PaseRecord = {
-  id: string;
-  codigo: string;
-  tipo_pase: string;
-  activo: boolean | null;
-  creado_en: string | null;
+type EstadoPasaporteApi = {
+  activo?: boolean;
+  vigente?: boolean;
+  codigo?: string;
+  titular?: string | null;
+  plan?: PlanVigencia | string | null;
+  plan_vigencia?: PlanVigencia | string | null;
+  vence_en?: string | null;
+  dias_restantes?: number | null;
+  motivo?: string | null;
 };
 
-type PaseConTitular = {
-  pase: PaseRecord;
-  nombreTitular: string | null;
-};
+const STORAGE_CODE_KEY = 'clubcatacaos_pasaporte_codigo';
 
-function extraerNombreDesdeObservaciones(raw: unknown): string | null {
-  if (!raw) return null;
-  if (typeof raw === 'object') {
-    const obj = raw as { nombre?: unknown };
-    return typeof obj.nombre === 'string' && obj.nombre.trim()
-      ? obj.nombre.trim()
-      : null;
-  }
-  if (typeof raw === 'string') {
-    try {
-      const parsed = JSON.parse(raw) as { nombre?: unknown };
-      return typeof parsed?.nombre === 'string' && parsed.nombre.trim()
-        ? parsed.nombre.trim()
-        : null;
-    } catch {
-      return null;
-    }
-  }
-  return null;
+function normalizarCodigo(raw: string): string {
+  return raw.trim().toUpperCase().replace(/\s+/g, '-');
 }
 
-async function obtenerPase(codigo: string): Promise<PaseConTitular | null> {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const key =
-    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
-  if (!url || !key) return null;
+function calcularEstadoLocal(
+  data: EstadoPasaporteApi | null
+): {
+  vigente: boolean;
+  vencido: boolean;
+  diasRestantes: number | null;
+  venceEnLabel: string | null;
+  planLabel: string;
+} {
+  const rawPlan = String(data?.plan_vigencia ?? data?.plan ?? '15d').toLowerCase();
+  const planLabel =
+    rawPlan === '365d' || rawPlan === 'anual'
+      ? 'Plan Anual (365 días)'
+      : 'Plan Pase (15 días · S/ 5)';
 
-  try {
-    const supabase = createClient(url, key, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-
-    const { data: pase } = await supabase
-      .from('pases_qr')
-      .select('id, codigo, tipo_pase, activo, creado_en')
-      .eq('codigo', codigo)
-      .maybeSingle();
-
-    if (!pase) return null;
-
-    let nombreTitular: string | null = null;
-    const { data: pago } = await supabase
-      .from('pagos_conciliacion')
-      .select('observaciones')
-      .eq('codigo_ref', codigo)
-      .eq('estado', 'aprobado')
-      .order('creado_en', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    if (pago?.observaciones) {
-      nombreTitular = extraerNombreDesdeObservaciones(pago.observaciones);
-    }
-
+  if (!data?.codigo) {
     return {
-      pase: pase as PaseRecord,
-      nombreTitular,
+      vigente: false,
+      vencido: false,
+      diasRestantes: null,
+      venceEnLabel: null,
+      planLabel,
     };
-  } catch {
-    return null;
   }
+
+  let diasRestantes: number | null =
+    typeof data.dias_restantes === 'number' && Number.isFinite(data.dias_restantes)
+      ? Math.max(0, Math.floor(data.dias_restantes))
+      : null;
+
+  let venceMs: number | null = null;
+  if (data.vence_en) {
+    const parsed = new Date(data.vence_en).getTime();
+    if (Number.isFinite(parsed)) {
+      venceMs = parsed;
+      diasRestantes = Math.max(0, Math.ceil((parsed - Date.now()) / (1000 * 60 * 60 * 24)));
+    }
+  }
+
+  const marcadoVigente =
+    data.vigente !== undefined ? Boolean(data.vigente) : Boolean(data.activo);
+  const expiradoPorFecha = venceMs !== null ? venceMs <= Date.now() : false;
+  const expiradoPorDias = diasRestantes !== null ? diasRestantes <= 0 : false;
+
+  const vigente = marcadoVigente && !expiradoPorFecha && !expiradoPorDias;
+  const vencido = !vigente && (expiradoPorFecha || expiradoPorDias || data.motivo === 'vencido');
+
+  return {
+    vigente,
+    vencido,
+    diasRestantes,
+    venceEnLabel: venceMs
+      ? new Date(venceMs).toLocaleDateString('es-PE', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        })
+      : null,
+    planLabel,
+  };
 }
 
-async function PasaporteContenido({
-  searchParams,
-}: {
-  searchParams: Promise<{ codigo?: string }>;
-}) {
-  const params = await searchParams;
-  const cookieStore = await cookies();
-  const codigoCookie = cookieStore.get('cc_codigo_qr')?.value || '';
+export default function PasaportePage() {
+  const [codigoInput, setCodigoInput] = useState('');
+  const [codigoActivo, setCodigoActivo] = useState('');
+  const [estadoApi, setEstadoApi] = useState<EstadoPasaporteApi | null>(null);
+  const [cargando, setCargando] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const codigoParam = (params.codigo || codigoCookie || '')
-    .trim()
-    .toUpperCase()
-    .replace(/\s+/g, '-');
+  // Datos para solicitar/renovar plan de 15 días (S/ 5)
+  const [titular, setTitular] = useState('');
+  const [dni, setDni] = useState('');
+  const [whatsapp, setWhatsapp] = useState('');
+  const [voucherUrl, setVoucherUrl] = useState('');
+  const [subiendoVoucher, setSubiendoVoucher] = useState(false);
+  const [enviandoPago, setEnviandoPago] = useState(false);
+  const [avisoPago, setAvisoPago] = useState<string | null>(null);
 
-  const resultado = codigoParam ? await obtenerPase(codigoParam) : null;
-  const pase = resultado?.pase ?? null;
-  const nombreTitular = resultado?.nombreTitular || 'Miembro Club Catacaos';
-  const estaActivo = Boolean(pase?.activo);
+  const consultarServidor = useCallback(async (codigoRaw: string) => {
+    const limpio = normalizarCodigo(codigoRaw);
+    if (!limpio) {
+      setEstadoApi(null);
+      setCargando(false);
+      return;
+    }
+
+    setCargando(true);
+    setError(null);
+    try {
+      const res = await fetch(
+        `/api/canjes?codigo=${encodeURIComponent(limpio)}`,
+        { cache: 'no-store' }
+      );
+      const data = await res.json().catch(() => null);
+
+      if (!res.ok) {
+        setEstadoApi({
+          codigo: limpio,
+          vigente: false,
+          activo: false,
+          motivo: 'no_encontrado',
+        });
+        setError(data?.error || 'No se encontró un pase vigente para este código.');
+        return;
+      }
+
+      const pase = (data?.pase ?? data) as EstadoPasaporteApi;
+      setCodigoActivo(limpio);
+      setCodigoInput(limpio);
+      try {
+        window.localStorage.setItem(STORAGE_CODE_KEY, limpio);
+      } catch {}
+
+      setEstadoApi({
+        codigo: normalizarCodigo(String(pase?.codigo || limpio)),
+        titular: pase?.titular ?? null,
+        plan: pase?.plan ?? pase?.plan_vigencia ?? '15d',
+        plan_vigencia: pase?.plan_vigencia ?? pase?.plan ?? '15d',
+        vence_en: pase?.vence_en ?? null,
+        dias_restantes: pase?.dias_restantes ?? null,
+        activo: pase?.activo,
+        vigente: pase?.vigente,
+        motivo: pase?.motivo ?? null,
+      });
+    } catch {
+      setError('Error de red al validar la vigencia del carnet.');
+    } finally {
+      setCargando(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let guardado = '';
+    try {
+      guardado = window.localStorage.getItem(STORAGE_CODE_KEY)?.trim() || '';
+    } catch {}
+
+    if (guardado) {
+      setCodigoInput(guardado);
+      void consultarServidor(guardado);
+    } else {
+      setCargando(false);
+    }
+  }, [consultarServidor]);
+
+  const vigencia = useMemo(() => calcularEstadoLocal(estadoApi), [estadoApi]);
+
+  const handleVoucherChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError(null);
+    setSubiendoVoucher(true);
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      form.append('tipo', 'voucher_pase');
+
+      const res = await fetch('/api/comercios/upload', {
+        method: 'POST',
+        body: form,
+      });
+      const data = await res.json();
+      if (!res.ok || !data.url) {
+        throw new Error(data.error || 'No se pudo subir el voucher.');
+      }
+      setVoucherUrl(String(data.url));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Error al subir el voucher.');
+    } finally {
+      setSubiendoVoucher(false);
+    }
+  };
+
+  const handleSolicitarRenovacion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setAvisoPago(null);
+
+    const codigoBase = normalizarCodigo(codigoInput || codigoActivo || `CC-${Date.now().toString().slice(-5)}`);
+    if (!voucherUrl) {
+      setError('Adjunta la foto del voucher de S/ 5 para enviar a conciliación.');
+      return;
+    }
+
+    setEnviandoPago(true);
+    try {
+      const res = await fetch('/api/pagos/conciliar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tipo: 'socio_pase',
+          codigo_ref: codigoBase,
+          monto: 5,
+          plan: '15d',
+          vigencia_dias: 15,
+          voucher_url: voucherUrl,
+          observaciones: {
+            nombre: titular.trim() || null,
+            dni: dni.trim() || null,
+            whatsapp: whatsapp.trim() || null,
+            plan: '15d',
+            vigencia_dias: 15,
+          },
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setError(data?.error || 'No se pudo registrar el pago de S/ 5.');
+        return;
+      }
+
+      setCodigoActivo(codigoBase);
+      try {
+        window.localStorage.setItem(STORAGE_CODE_KEY, codigoBase);
+      } catch {}
+
+      setAvisoPago(
+        `Voucher enviado para el pase ${codigoBase}. Al aprobarse en Telegram, se activará por 15 días.`
+      );
+      setVoucherUrl('');
+    } catch {
+      setError('Error de red al enviar el comprobante.');
+    } finally {
+      setEnviandoPago(false);
+    }
+  };
+
+  const qrUrl =
+    vigencia.vigente && estadoApi?.codigo
+      ? `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(
+          estadoApi.codigo
+        )}`
+      : null;
 
   return (
-    <main className="mx-auto max-w-md px-4 pt-5 pb-10 space-y-4">
-      <header className="flex items-center justify-between rounded-2xl border border-emerald-400/30 bg-gradient-to-r from-[#0c3b2e] via-[#115e47] to-[#0f2942] px-4 py-3 text-white shadow-lg">
-        <div>
-          <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-emerald-200/90">
-            Catacaos · Piura
-          </p>
-          <p className="text-base font-extrabold tracking-tight leading-tight">
-            CLUB CATACAOS
-          </p>
-        </div>
-        <span
-          className={`rounded-full px-3 py-1 text-[11px] font-bold uppercase tracking-wide ${
-            estaActivo
-              ? 'border border-emerald-300/40 bg-emerald-400/15 text-emerald-100'
-              : 'border border-amber-400/40 bg-amber-950/70 text-amber-200'
-          }`}
-        >
-          {estaActivo ? 'Carnet Activo' : 'Sin Carnet Activo'}
-        </span>
-      </header>
-
-      {!codigoParam || !estaActivo ? (
-        <div className="space-y-4">
-          {codigoParam && !estaActivo && (
-            <div className="rounded-2xl border border-amber-500/40 bg-amber-950/30 px-4 py-3 text-xs text-amber-100">
-              El carnet <strong className="font-mono">{codigoParam}</strong> aún no
-              está activo o está pendiente de aprobación. Si ya pagaste, espera la
-              confirmación y recarga esta página.
-            </div>
-          )}
-          <PasaporteFormulario codigoInicial={codigoParam} />
-        </div>
-      ) : (
-        <section className="rounded-3xl border border-slate-800 bg-[#0d1520] p-5 text-white shadow-2xl space-y-5">
-          <div className="flex items-start justify-between gap-3 border-b border-slate-800/90 pb-4">
-            <div className="min-w-0">
-              <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                Titular
-              </p>
-              <h1 className="truncate text-lg font-bold text-white">
-                {nombreTitular}
-              </h1>
-              <p className="mt-0.5 font-mono text-xs text-emerald-400">
-                ID · {pase?.codigo}
-              </p>
-            </div>
-            <Link
-              href={`/validar?codigo=${encodeURIComponent(pase?.codigo || '')}`}
-              className="shrink-0 rounded-xl bg-emerald-400 px-3.5 py-2 text-xs font-bold text-slate-950 transition hover:bg-emerald-300"
-            >
-              Validar en caja
-            </Link>
+    <main className="min-h-screen bg-[#0b1318] px-4 py-8 pb-24 text-white">
+      <div className="mx-auto max-w-xl space-y-5">
+        <header className="flex items-center justify-between gap-3">
+          <div>
+            <span className="inline-flex items-center rounded-full border border-teal-400/40 bg-teal-500/10 px-3 py-1 text-[11px] font-semibold text-teal-200">
+              Carnet Digital · Club Catacaos
+            </span>
+            <h1 className="mt-2 text-2xl font-bold">Mi Pasaporte QR</h1>
           </div>
+          <Link
+            href="/"
+            className="rounded-xl border border-slate-700 bg-[#111c23] px-3 py-2 text-xs text-slate-200 hover:border-teal-400"
+          >
+            Inicio
+          </Link>
+        </header>
 
-          <div className="flex flex-col items-center rounded-2xl border border-slate-800 bg-[#121d2b] p-5 text-center">
-            <p className="mb-3 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">
-              Carnet Club Catacaos
-            </p>
-            <div className="rounded-2xl bg-white p-3 shadow-inner">
+        {/* Consulta de código contra servidor */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void consultarServidor(codigoInput);
+          }}
+          className="flex gap-2 rounded-2xl border border-slate-800 bg-[#111c23] p-3"
+        >
+          <input
+            value={codigoInput}
+            onChange={(e) => setCodigoInput(e.target.value.toUpperCase())}
+            placeholder="Código del pase (ej. CC-94821)"
+            className="flex-1 rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm uppercase outline-none focus:border-teal-400"
+          />
+          <button
+            type="submit"
+            disabled={cargando}
+            className="rounded-xl bg-teal-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-teal-300 disabled:opacity-50"
+          >
+            {cargando ? 'Validando...' : 'Consultar'}
+          </button>
+        </form>
+
+        {error && (
+          <div className="rounded-xl border border-rose-500/40 bg-rose-950/70 px-4 py-3 text-xs text-rose-200">
+            {error}
+          </div>
+        )}
+
+        {avisoPago && (
+          <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/70 px-4 py-3 text-xs text-emerald-200">
+            {avisoPago}
+          </div>
+        )}
+
+        {/* QR visible SOLO cuando el servidor confirma vigencia activa */}
+        {vigencia.vigente && estadoApi?.codigo && qrUrl ? (
+          <section className="space-y-4 rounded-2xl border border-emerald-500/35 bg-[#111c23] p-6 text-center">
+            <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
+              <span className="rounded-full bg-emerald-500/15 px-3 py-1 font-semibold text-emerald-300">
+                Vigente
+              </span>
+              <span className="rounded-full border border-slate-700 bg-[#0b1318] px-3 py-1 text-slate-300">
+                {vigencia.planLabel}
+              </span>
+              {vigencia.diasRestantes !== null && (
+                <span className="rounded-full border border-teal-400/30 bg-teal-500/10 px-3 py-1 font-semibold text-teal-200">
+                  {vigencia.diasRestantes} día(s) restantes
+                </span>
+              )}
+            </div>
+
+            <div className="mx-auto inline-block rounded-2xl bg-white p-4">
               <img
-                src={`https://api.qrserver.com/v1/create-qr-code/?size=280x280&margin=10&data=${encodeURIComponent(
-                  `https://clubcatacaos.com/validar?codigo=${pase?.codigo}`
-                )}`}
-                alt={`Código QR de ${nombreTitular}`}
-                className="h-48 w-48 object-contain"
+                src={qrUrl}
+                alt={`Código QR ${estadoApi.codigo}`}
+                className="h-52 w-52"
               />
             </div>
-            <p className="mt-3 text-[11px] font-medium tracking-wide text-slate-400">
-              Presentar en caja
-            </p>
-          </div>
-        </section>
-      )}
-    </main>
-  );
-}
 
-function PasaporteFallback() {
-  return (
-    <main className="mx-auto max-w-md px-4 pt-5 space-y-4">
-      <div className="h-14 w-full rounded-2xl bg-slate-900 animate-pulse" />
-      <div className="h-96 w-full rounded-3xl bg-slate-900 animate-pulse" />
-    </main>
-  );
-}
+            <div>
+              <p className="text-xl font-extrabold tracking-wider text-white">
+                {estadoApi.codigo}
+              </p>
+              {estadoApi.titular && (
+                <p className="mt-1 text-xs text-slate-400">{estadoApi.titular}</p>
+              )}
+              {vigencia.venceEnLabel && (
+                <p className="mt-1 text-xs text-slate-400">
+                  Vence el <strong className="text-slate-200">{vigencia.venceEnLabel}</strong>
+                </p>
+              )}
+            </div>
+          </section>
+        ) : (
+          /* Corte automático: QR oculto y bloque de pago / renovación de 15 días (S/ 5) */
+          <section className="space-y-4 rounded-2xl border border-amber-500/35 bg-[#111c23] p-6">
+            <div className="space-y-1">
+              <span className="inline-flex rounded-full bg-amber-500/15 px-3 py-1 text-[11px] font-semibold text-amber-300">
+                {vigencia.vencido ? 'Pase vencido · 15 días cumplidos' : 'Activar o renovar carnet'}
+              </span>
+              <h2 className="pt-1 text-lg font-bold text-white">
+                Plan Pase 15 días — S/. 5.00
+              </h2>
+              <p className="text-xs text-slate-300">
+                {vigencia.vencido
+                  ? 'El QR está oculto porque el plazo de 15 días venció según el servidor. Envía tu voucher de S/ 5 para reactivarlo.'
+                  : 'Ingresa tu código para verificar vigencia o envía tu voucher de S/ 5 para activar un pase por 15 días.'}
+              </p>
+            </div>
 
-export default function PasaportePage({
-  searchParams,
-}: {
-  searchParams: Promise<{ codigo?: string }>;
-}) {
-  return (
-    <Suspense fallback={<PasaporteFallback />}>
-      <PasaporteContenido searchParams={searchParams} />
-    </Suspense>
+            <form onSubmit={handleSolicitarRenovacion} className="space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs text-slate-300">Titular</label>
+                  <input
+                    value={titular}
+                    onChange={(e) => setTitular(e.target.value)}
+                    placeholder="Nombre completo"
+                    className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm outline-none focus:border-teal-400"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-slate-300">DNI</label>
+                  <input
+                    value={dni}
+                    onChange={(e) => setDni(e.target.value)}
+                    placeholder="Opcional"
+                    className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm outline-none focus:border-teal-400"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">WhatsApp</label>
+                <input
+                  value={whatsapp}
+                  onChange={(e) => setWhatsapp(e.target.value)}
+                  placeholder="969..."
+                  className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm outline-none focus:border-teal-400"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">
+                  Voucher de pago (S/. 5.00) *
+                </label>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={handleVoucherChange}
+                  className="w-full text-xs text-slate-300"
+                />
+                {subiendoVoucher && (
+                  <p className="mt-1 text-[11px] text-slate-400">Subiendo voucher...</p>
+                )}
+                {voucherUrl && (
+                  <p className="mt-1 truncate text-[11px] text-teal-300">
+                    Voucher adjunto listo
+                  </p>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                disabled={enviandoPago || subiendoVoucher}
+                className="w-full rounded-xl bg-teal-400 py-3 text-sm font-bold text-slate-950 hover:bg-teal-300 disabled:opacity-50"
+              >
+                {enviandoPago ? 'ENVIANDO VOUCHER...' : 'PAGAR / RENOVAR 15 DÍAS (S/. 5)'}
+              </button>
+            </form>
+          </section>
+        )}
+      </div>
+    </main>
   );
 }

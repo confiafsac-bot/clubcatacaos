@@ -30,9 +30,60 @@ type EstadoComercio = {
   rubro?: string | null;
   verificado?: boolean | null;
   estado_pago?: string | null;
+  plan_vigencia?: '15d' | '365d' | null;
+  vence_en?: string | null;
+};
+
+type ComercioReciente = {
+  id: string;
+  nombre: string;
 };
 
 const STORAGE_KEY = 'clubcatacaos_comercio_activo_id';
+const RECENT_KEY = 'clubcatacaos_comercios_recientes';
+
+function leerRecientes(): ComercioReciente[] {
+  try {
+    const raw = window.localStorage.getItem(RECENT_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x) => x?.id) : [];
+  } catch {
+    return [];
+  }
+}
+
+function guardarReciente(item: ComercioReciente) {
+  try {
+    const actual = leerRecientes().filter((x) => x.id !== item.id);
+    const siguiente = [item, ...actual].slice(0, 6);
+    window.localStorage.setItem(RECENT_KEY, JSON.stringify(siguiente));
+  } catch {}
+}
+
+function calcularVigencia(comercio: EstadoComercio | null) {
+  if (!comercio) return { activo: false, diasRestantes: 0, vencido: false };
+  const aprobado =
+    Boolean(comercio.verificado) || comercio.estado_pago === 'activo';
+  if (!aprobado) return { activo: false, diasRestantes: 0, vencido: false };
+
+  if (!comercio.vence_en) {
+    return { activo: true, diasRestantes: null as number | null, vencido: false };
+  }
+
+  const venceMs = new Date(comercio.vence_en).getTime();
+  if (!Number.isFinite(venceMs)) {
+    return { activo: true, diasRestantes: null as number | null, vencido: false };
+  }
+
+  const diffMs = venceMs - Date.now();
+  const diasRestantes = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+  return {
+    activo: diffMs > 0,
+    diasRestantes: Math.max(0, diasRestantes),
+    vencido: diffMs <= 0,
+  };
+}
 
 function ValidarContenido() {
   const searchParams = useSearchParams();
@@ -40,8 +91,10 @@ function ValidarContenido() {
 
   const [verificandoEstado, setVerificandoEstado] = useState(true);
   const [comercioEstado, setComercioEstado] = useState<EstadoComercio | null>(null);
+  const [recientes, setRecientes] = useState<ComercioReciente[]>([]);
+  const [modoAfiliarNuevo, setModoAfiliarNuevo] = useState(false);
 
-  // Estados del formulario corto de afiliación (cuando es primera vez)
+  // Estados del formulario corto de afiliación
   const [afilNombre, setAfilNombre] = useState('');
   const [afilRubro, setAfilRubro] = useState('picanteria');
   const [afilWhatsapp, setAfilWhatsapp] = useState('');
@@ -79,9 +132,12 @@ function ValidarContenido() {
         const com = data.comercio as EstadoComercio;
         setComercioEstado(com);
         setComercioId(com.id);
+        setModoAfiliarNuevo(false);
         try {
           window.localStorage.setItem(STORAGE_KEY, com.id);
         } catch {}
+        guardarReciente({ id: com.id, nombre: com.nombre || com.id });
+        setRecientes(leerRecientes());
       } else {
         setComercioEstado(null);
       }
@@ -93,6 +149,7 @@ function ValidarContenido() {
   }, []);
 
   useEffect(() => {
+    setRecientes(leerRecientes());
     if (queryComercioId) {
       setComercioId(queryComercioId);
       try {
@@ -127,9 +184,8 @@ function ValidarContenido() {
     } catch {}
   }, []);
 
-  const estaActivo =
-    Boolean(comercioEstado?.verificado) ||
-    comercioEstado?.estado_pago === 'activo';
+  const vigencia = calcularVigencia(comercioEstado);
+  const estaActivo = vigencia.activo;
 
   useEffect(() => {
     if (comercioId && estaActivo) {
@@ -199,9 +255,12 @@ function ValidarContenido() {
       const nuevo = data.comercio as EstadoComercio;
       setComercioEstado(nuevo);
       setComercioId(nuevo.id);
+      setModoAfiliarNuevo(false);
       try {
         window.localStorage.setItem(STORAGE_KEY, String(nuevo.id));
       } catch {}
+      guardarReciente({ id: nuevo.id, nombre: nuevo.nombre || nuevo.id });
+      setRecientes(leerRecientes());
     } catch {
       setAfilError('Error de red al registrar el comercio.');
     } finally {
@@ -209,16 +268,17 @@ function ValidarContenido() {
     }
   };
 
-  const reiniciarComercio = () => {
-    try {
-      window.localStorage.removeItem(STORAGE_KEY);
-    } catch {}
-    setComercioEstado(null);
-    setComercioId('');
+  const abrirFormularioOtroNegocio = () => {
     setAfilNombre('');
     setAfilWhatsapp('');
     setAfilVoucherUrl('');
     setAfilError(null);
+    setModoAfiliarNuevo(true);
+  };
+
+  const seleccionarNegocioReciente = (id: string) => {
+    setModoAfiliarNuevo(false);
+    void consultarComercio(id);
   };
 
   const consultarPase = async (codigoManual?: string) => {
@@ -308,7 +368,6 @@ function ValidarContenido() {
     );
   }).length;
 
-  // Cargando estado inicial
   if (verificandoEstado) {
     return (
       <main className="min-h-screen bg-[#0b1318] px-4 py-10 text-sm text-slate-400">
@@ -317,20 +376,51 @@ function ValidarContenido() {
     );
   }
 
-  // PASO 1: Primera vez (no tiene negocio) -> Formulario corto de afiliación
-  if (!comercioEstado) {
+  // PASO 1: Primera vez o afiliando otro negocio (manteniendo acceso a recientes)
+  if (!comercioEstado || modoAfiliarNuevo) {
     return (
       <main className="min-h-screen bg-[#0b1318] px-4 py-8 pb-24 text-white">
         <div className="mx-auto max-w-xl space-y-5">
-          <div>
-            <span className="inline-flex items-center gap-2 rounded-full border border-teal-400/40 bg-teal-500/10 px-3 py-1 text-[11px] font-semibold text-teal-200">
-              Afiliación de Negocio
-            </span>
-            <h1 className="mt-2 text-2xl font-bold">Suma tu negocio al directorio</h1>
-            <p className="mt-1 text-xs text-slate-400">
-              Envía tus datos básicos y el voucher. Luego de aprobarlo en Telegram, entrarás directo a tu panel para agregar logo, banner y beneficios.
-            </p>
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <span className="inline-flex items-center gap-2 rounded-full border border-teal-400/40 bg-teal-500/10 px-3 py-1 text-[11px] font-semibold text-teal-200">
+                Afiliación de Negocio
+              </span>
+              <h1 className="mt-2 text-2xl font-bold">Suma tu negocio al directorio</h1>
+              <p className="mt-1 text-xs text-slate-400">
+                Envía tus datos básicos y el voucher. Luego de aprobarlo en Telegram, entrarás directo a tu panel.
+              </p>
+            </div>
+            {comercioEstado && (
+              <button
+                type="button"
+                onClick={() => setModoAfiliarNuevo(false)}
+                className="rounded-xl border border-slate-700 bg-[#111c23] px-3 py-2 text-xs text-slate-200 hover:border-teal-400"
+              >
+                Volver a mi panel
+              </button>
+            )}
           </div>
+
+          {recientes.length > 0 && (
+            <div className="space-y-2 rounded-2xl border border-slate-800 bg-[#111c23] p-4">
+              <p className="text-xs font-semibold text-slate-300">
+                Mis negocios recientes (toca para abrir)
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {recientes.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => seleccionarNegocioReciente(item.id)}
+                    className="rounded-xl border border-teal-400/30 bg-teal-500/10 px-3 py-1.5 text-xs font-medium text-teal-200 hover:bg-teal-500/20"
+                  >
+                    {item.nombre}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {afilError && (
             <div className="rounded-xl border border-rose-500/40 bg-rose-950/70 px-4 py-3 text-xs text-rose-200">
@@ -414,17 +504,19 @@ function ValidarContenido() {
     );
   }
 
-  // PASO 2: Solicitud enviada, esperando aprobación en Telegram
+  // PASO 2: Solicitud pendiente o vigencia vencida (15 días / 365 días)
   if (!estaActivo) {
     return (
       <main className="min-h-screen bg-[#0b1318] px-4 py-8 pb-24 text-white">
         <div className="mx-auto max-w-xl space-y-4 rounded-2xl border border-teal-500/30 bg-[#111c23] p-6">
           <p className="text-xs font-semibold uppercase tracking-wide text-teal-300">
-            Solicitud en revisión
+            {vigencia.vencido ? 'Vigencia vencida' : 'Solicitud en revisión'}
           </p>
           <h1 className="text-xl font-bold">{comercioEstado.nombre}</h1>
           <p className="text-xs text-slate-300">
-            Tu voucher ya fue enviado para validación. Apenas se apruebe en Telegram, al presionar Negocio entrarás directo a tu panel para completar logo, banner, beneficios y productos.
+            {vigencia.vencido
+              ? 'El plan de este negocio ha vencido. Renueva su vigencia (15 días o 365 días) para reactivar el panel.'
+              : 'Tu voucher ya fue enviado para validación. Apenas se apruebe en Telegram, al presionar Negocio entrarás directo a tu panel.'}
           </p>
           <div className="flex flex-wrap gap-2 pt-2">
             <button
@@ -436,10 +528,10 @@ function ValidarContenido() {
             </button>
             <button
               type="button"
-              onClick={reiniciarComercio}
+              onClick={abrirFormularioOtroNegocio}
               className="rounded-xl border border-slate-700 px-4 py-2.5 text-xs text-slate-300"
             >
-              Registrar otro negocio
+              Cambiar o registrar otro negocio
             </button>
           </div>
         </div>
@@ -455,6 +547,7 @@ function ValidarContenido() {
           <div>
             <span className="inline-flex items-center gap-2 rounded-full border border-teal-400/40 bg-teal-500/10 px-3 py-1 text-[11px] font-semibold text-teal-200">
               {comercioEstado.nombre} · Activo
+              {vigencia.diasRestantes !== null && ` (${vigencia.diasRestantes}d)`}
             </span>
             <h1 className="mt-2 text-2xl font-bold">Panel del Comercio</h1>
           </div>
@@ -477,7 +570,6 @@ function ValidarContenido() {
           </div>
         </header>
 
-        {/* Navegación de pestañas */}
         <nav className="grid grid-cols-4 gap-2 rounded-2xl border border-slate-800 bg-[#111c23] p-1.5 text-xs font-semibold">
           {(
             [
@@ -657,7 +749,7 @@ function ValidarContenido() {
             <div className="flex justify-end">
               <button
                 type="button"
-                onClick={reiniciarComercio}
+                onClick={abrirFormularioOtroNegocio}
                 className="rounded-xl border border-slate-700 px-3 py-2 text-xs text-slate-400 hover:text-white"
               >
                 Cambiar o registrar otro negocio
