@@ -122,11 +122,11 @@ export async function POST(req: NextRequest) {
       .from('pagos_conciliacion')
       .select('id, estado')
       .eq('voucher_hash', voucherHash)
-      .neq('estado', 'rechazado')
+      .eq('estado', 'aprobado')
       .maybeSingle();
     if (duplicado) {
       return NextResponse.json(
-        { error: 'Este comprobante u operación ya fue registrado.' },
+        { error: 'Este comprobante u operación ya fue aprobado anteriormente.' },
         { status: 409 }
       );
     }
