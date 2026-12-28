@@ -11,9 +11,6 @@
   nombre?: string | null;
   whatsapp?: string | null;
 };
-function escaparMarkdown(texto: string): string {
-  return texto.replace(/([_*`\[])/g, '\\$1');
-}
 export async function enviarAlertaTelegramPago(input: AlertaPagoInput): Promise<{
   ok: boolean;
   messageId?: number;
@@ -29,21 +26,21 @@ export async function enviarAlertaTelegramPago(input: AlertaPagoInput): Promise<
   }
   const etiqueta =
     input.tipo === 'socio_pase'
-      ? 'Nuevo pase (Club Catacaos)'
+      ? 'Pasaporte (Club Catacaos)'
       : 'Comercio (mensualidad)';
   const vigenciaTexto = input.vigenciaDias
     ? `${input.vigenciaDias} días`
     : input.plan || null;
   const lineas = [
-    `🔔 *Club Catacaos · ${escaparMarkdown(etiqueta)}*`,
-    `• Ref: *${escaparMarkdown(input.titulo)}*`,
-    `• Monto: *S/ ${input.monto.toFixed(2)}* (${escaparMarkdown(input.medioPago)})`,
-    vigenciaTexto ? `• Vigencia: ${escaparMarkdown(vigenciaTexto)}` : null,
-    input.nombre ? `• Nombre: ${escaparMarkdown(input.nombre)}` : null,
-    input.whatsapp ? `• WhatsApp: \`${input.whatsapp}\`` : null,
-    input.numeroOperacion ? `• Operación: \`${input.numeroOperacion}\`` : null,
-    input.voucherUrl ? `• Voucher: ${input.voucherUrl}` : null,
-    `• ID Pago: \`${input.pagoId}\``,
+    `🔔 Club Catacaos · ${etiqueta}`,
+    `• Ref: ${input.titulo}`,
+    `• Monto: S/ ${input.monto.toFixed(2)} (${input.medioPago})`,
+    vigenciaTexto ? `• Vigencia: ${vigenciaTexto}` : null,
+    input.nombre ? `• Nombre: ${input.nombre}` : null,
+    input.whatsapp ? `• WhatsApp: ${input.whatsapp}` : null,
+    input.numeroOperacion ? `• Operación: ${input.numeroOperacion}` : null,
+    input.voucherUrl ? `• Voucher: ${input.voucherUrl}` : '• Voucher: sin enlace público (revisar bucket vouchers)',
+    `• ID Pago: ${input.pagoId}`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -61,7 +58,6 @@ export async function enviarAlertaTelegramPago(input: AlertaPagoInput): Promise<
     body: JSON.stringify({
       chat_id: chatId,
       text: lineas,
-      parse_mode: 'Markdown',
       disable_web_page_preview: false,
       reply_markup: replyMarkup,
     }),
@@ -72,7 +68,8 @@ export async function enviarAlertaTelegramPago(input: AlertaPagoInput): Promise<
     result?: { message_id?: number };
   };
   if (!res.ok || !data.ok) {
-    return { ok: false, error: data.description || 'Error enviando a Telegram.' };
+    console.error('[telegram-conciliacion] Error:', res.status, data);
+    return { ok: false, error: data.description || `HTTP ${res.status} en Telegram.` };
   }
   return { ok: true, messageId: data.result?.message_id };
 }
