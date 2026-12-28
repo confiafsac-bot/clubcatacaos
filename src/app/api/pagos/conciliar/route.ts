@@ -1,8 +1,7 @@
-import crypto from 'crypto';
+﻿import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { enviarAlertaTelegramPago } from '@/lib/telegram-conciliacion';
-
 function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const key = (
@@ -14,14 +13,12 @@ function getSupabaseAdmin() {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 }
-
 function extensionDesdeMime(mime: string): string {
   if (mime === 'image/png') return 'png';
   if (mime === 'image/webp') return 'webp';
   if (mime === 'image/heic' || mime === 'image/heif') return 'heic';
   return 'jpg';
 }
-
 export async function POST(req: NextRequest) {
   const supabase = getSupabaseAdmin();
   if (!supabase) {
@@ -30,13 +27,12 @@ export async function POST(req: NextRequest) {
       { status: 500 }
     );
   }
-
   const contentType = req.headers.get('content-type') || '';
   let tipo: 'socio_pase' | 'comercio_mensualidad' = 'socio_pase';
   let referenciaId = '';
   let codigoRef = '';
   let monto = 0;
-  let medioPago = 'yape_plin';
+  let medioPago = 'plin_yape_otros_bancos_banco_dale';
   let numeroOperacion: string | null = null;
   let voucherUrl: string | null = null;
   let voucherBuffer: Buffer | null = null;
@@ -45,7 +41,6 @@ export async function POST(req: NextRequest) {
   let vigenciaDias: number | null = null;
   let nombre: string | null = null;
   let whatsapp: string | null = null;
-
   if (contentType.includes('multipart/form-data')) {
     const form = await req.formData();
     tipo =
@@ -55,7 +50,9 @@ export async function POST(req: NextRequest) {
     referenciaId = String(form.get('referencia_id') ?? '').trim();
     codigoRef = String(form.get('codigo_ref') ?? '').trim() || referenciaId;
     monto = Number(form.get('monto') ?? 0);
-    medioPago = String(form.get('medio_pago') ?? 'yape_plin').trim();
+    medioPago = String(
+      form.get('medio_pago') ?? 'plin_yape_otros_bancos_banco_dale'
+    ).trim();
     const opRaw = form.get('numero_operacion');
     numeroOperacion = opRaw ? String(opRaw).trim() || null : null;
     plan = form.get('plan') ? String(form.get('plan')).trim() : null;
@@ -63,7 +60,6 @@ export async function POST(req: NextRequest) {
     vigenciaDias = Number.isFinite(vigRaw) && vigRaw > 0 ? vigRaw : null;
     nombre = form.get('nombre') ? String(form.get('nombre')).trim() : null;
     whatsapp = form.get('whatsapp') ? String(form.get('whatsapp')).trim() : null;
-
     const archivo = form.get('voucher');
     if (archivo && archivo instanceof File && archivo.size > 0) {
       if (!archivo.type.startsWith('image/')) {
@@ -90,7 +86,9 @@ export async function POST(req: NextRequest) {
     referenciaId = String(body?.referencia_id ?? '').trim();
     codigoRef = String(body?.codigo_ref ?? '').trim() || referenciaId;
     monto = Number(body?.monto ?? 0);
-    medioPago = String(body?.medio_pago ?? 'yape_plin').trim();
+    medioPago = String(
+      body?.medio_pago ?? 'plin_yape_otros_bancos_banco_dale'
+    ).trim();
     numeroOperacion = body?.numero_operacion
       ? String(body.numero_operacion).trim()
       : null;
@@ -100,18 +98,15 @@ export async function POST(req: NextRequest) {
     nombre = body?.nombre ? String(body.nombre).trim() : null;
     whatsapp = body?.whatsapp ? String(body.whatsapp).trim() : null;
   }
-
   if (!referenciaId || !Number.isFinite(monto) || monto <= 0) {
     return NextResponse.json(
       { error: 'Datos de pago incompletos (referencia_id y monto).' },
       { status: 400 }
     );
   }
-
   const fileHash = voucherBuffer
     ? crypto.createHash('sha256').update(voucherBuffer).digest('hex')
     : null;
-
   const baseHash = numeroOperacion
     ? `op:${medioPago}:${numeroOperacion.toLowerCase()}`
     : fileHash
@@ -119,11 +114,9 @@ export async function POST(req: NextRequest) {
       : voucherUrl
         ? `url:${voucherUrl}`
         : null;
-
   const voucherHash = baseHash
     ? crypto.createHash('sha256').update(baseHash).digest('hex')
     : null;
-
   if (voucherHash) {
     const { data: duplicado } = await supabase
       .from('pagos_conciliacion')
@@ -131,7 +124,6 @@ export async function POST(req: NextRequest) {
       .eq('voucher_hash', voucherHash)
       .neq('estado', 'rechazado')
       .maybeSingle();
-
     if (duplicado) {
       return NextResponse.json(
         { error: 'Este comprobante u operación ya fue registrado.' },
@@ -139,8 +131,7 @@ export async function POST(req: NextRequest) {
       );
     }
   }
-
-  // Subir voucher a Supabase Storage si llegó archivo
+  let storageError: string | null = null;
   if (voucherBuffer && fileHash) {
     const ext = extensionDesdeMime(voucherMime);
     const path = `${tipo}/${codigoRef}-${fileHash.slice(0, 12)}.${ext}`;
@@ -150,13 +141,19 @@ export async function POST(req: NextRequest) {
         contentType: voucherMime,
         upsert: false,
       });
-
-    if (!uploadError) {
+    if (uploadError) {
+      storageError = uploadError.message;
+    } else {
       const { data: pub } = supabase.storage.from('vouchers').getPublicUrl(path);
       voucherUrl = pub?.publicUrl || null;
     }
   }
-
+  const observaciones = JSON.stringify({
+    nombre,
+    whatsapp,
+    plan,
+    vigencia_dias: vigenciaDias,
+  });
   const { data: pago, error } = await supabase
     .from('pagos_conciliacion')
     .insert({
@@ -168,18 +165,17 @@ export async function POST(req: NextRequest) {
       numero_operacion: numeroOperacion,
       voucher_hash: voucherHash,
       voucher_url: voucherUrl,
+      observaciones,
       estado: 'pendiente',
     })
     .select('*')
     .single();
-
   if (error || !pago) {
     return NextResponse.json(
       { error: error?.message || 'No se pudo registrar el pago.' },
       { status: 500 }
     );
   }
-
   const alerta = await enviarAlertaTelegramPago({
     pagoId: pago.id,
     tipo,
@@ -188,12 +184,11 @@ export async function POST(req: NextRequest) {
     medioPago,
     numeroOperacion,
     voucherUrl,
-    ...(plan ? { plan } : {}),
-    ...(vigenciaDias ? { vigenciaDias } : {}),
-    ...(nombre ? { nombre } : {}),
-    ...(whatsapp ? { whatsapp } : {}),
-  } as Parameters<typeof enviarAlertaTelegramPago>[0]);
-
+    plan,
+    vigenciaDias,
+    nombre,
+    whatsapp,
+  });
   if (alerta.ok && alerta.messageId) {
     await supabase
       .from('pagos_conciliacion')
@@ -203,11 +198,11 @@ export async function POST(req: NextRequest) {
       })
       .eq('id', pago.id);
   }
-
   return NextResponse.json(
     {
       pago,
       codigo_ref: codigoRef,
+      storage_error: storageError,
       telegram_enviado: alerta.ok,
       telegram_error: alerta.error ?? null,
     },

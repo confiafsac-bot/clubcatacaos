@@ -46,7 +46,8 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
     codigoRef: string;
     monto: number;
     tituloPlan: string;
-    telegramEnviado?: boolean;
+    telegramEnviado: boolean;
+    telegramError: string | null;
   } | null>(null);
   const cfg = PLANES[plan];
   function manejarArchivo(e: ChangeEvent<HTMLInputElement>) {
@@ -66,10 +67,9 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
     setError('');
     setVoucherFile(file);
   }
-  async function copiarInstrucciones() {
-    const texto = `${INSTRUCCION_PAGO} · ${CELULAR_COBRO} · Titular: ${TITULAR_COBRO} · ${cfg.titulo}: S/ ${cfg.monto}.00`;
+  async function copiarNumero() {
     try {
-      await navigator.clipboard.writeText(texto);
+      await navigator.clipboard.writeText(CELULAR_COBRO);
       setCopiado(true);
       setTimeout(() => setCopiado(false), 2000);
     } catch {
@@ -117,6 +117,7 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
         monto: cfg.monto,
         tituloPlan: cfg.titulo,
         telegramEnviado: Boolean(data?.telegram_enviado),
+        telegramError: data?.telegram_error ?? null,
       });
     } catch {
       setError('Error de conexión. Intenta nuevamente.');
@@ -140,7 +141,7 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
           .{' '}
           {resultado.telegramEnviado
             ? 'Avisado por Telegram para revisión.'
-            : 'Registrado en revisión (revisa la alerta de Telegram si no llegó).'}
+            : `Registrado en revisión (Telegram: ${resultado.telegramError || 'sin confirmar'}).`}
         </p>
         <Link
           href={`/pasaporte?codigo=${encodeURIComponent(resultado.codigoRef)}`}
@@ -195,10 +196,10 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
           </span>
           <button
             type="button"
-            onClick={copiarInstrucciones}
+            onClick={copiarNumero}
             className="rounded-lg bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/30"
           >
-            {copiado ? 'Copiado' : 'Copiar'}
+            {copiado ? 'Copiado' : 'Copiar número'}
           </button>
         </div>
         <p className="text-slate-200">
