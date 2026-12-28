@@ -31,6 +31,7 @@ const PLANES: Record<
   },
 };
 const TITULAR_COBRO = 'E. Nogrovejo';
+const CELULAR_COBRO = '955537731';
 const INSTRUCCION_PAGO = 'Plin / Yape a Otros Bancos - Banco Dale';
 export default function PasaporteFormulario({ codigoInicial }: Props) {
   const [plan, setPlan] = useState<PlanKey>('quincenal_5');
@@ -45,6 +46,7 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
     codigoRef: string;
     monto: number;
     tituloPlan: string;
+    telegramEnviado?: boolean;
   } | null>(null);
   const cfg = PLANES[plan];
   function manejarArchivo(e: ChangeEvent<HTMLInputElement>) {
@@ -65,7 +67,7 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
     setVoucherFile(file);
   }
   async function copiarInstrucciones() {
-    const texto = `${INSTRUCCION_PAGO} · Titular: ${TITULAR_COBRO} · ${cfg.titulo}: S/ ${cfg.monto}.00`;
+    const texto = `${INSTRUCCION_PAGO} · ${CELULAR_COBRO} · Titular: ${TITULAR_COBRO} · ${cfg.titulo}: S/ ${cfg.monto}.00`;
     try {
       await navigator.clipboard.writeText(texto);
       setCopiado(true);
@@ -93,6 +95,7 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
       formData.append('monto', String(cfg.monto));
       formData.append('vigencia_dias', String(cfg.vigenciaDias));
       formData.append('medio_pago', 'plin_yape_otros_bancos_banco_dale');
+      formData.append('celular_cobro', CELULAR_COBRO);
       formData.append('titular_cobro', TITULAR_COBRO);
       formData.append('nombre', nombre.trim());
       formData.append('whatsapp', whatsapp.trim());
@@ -113,6 +116,7 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
         codigoRef: data?.codigo_ref || refFinal,
         monto: cfg.monto,
         tituloPlan: cfg.titulo,
+        telegramEnviado: Boolean(data?.telegram_enviado),
       });
     } catch {
       setError('Error de conexión. Intenta nuevamente.');
@@ -133,7 +137,10 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
           <span className="font-mono text-emerald-400">
             {resultado.codigoRef}
           </span>
-          . Avisado por Telegram para revisión.
+          .{' '}
+          {resultado.telegramEnviado
+            ? 'Avisado por Telegram para revisión.'
+            : 'Registrado en revisión (revisa la alerta de Telegram si no llegó).'}
         </p>
         <Link
           href={`/pasaporte?codigo=${encodeURIComponent(resultado.codigoRef)}`}
@@ -179,9 +186,12 @@ export default function PasaporteFormulario({ codigoInicial }: Props) {
         })}
       </div>
       <div className="rounded-2xl border border-emerald-500/30 bg-emerald-950/25 p-3.5 space-y-1.5 text-xs">
+        <p className="font-bold text-emerald-300">
+          Pagos: {INSTRUCCION_PAGO}
+        </p>
         <div className="flex items-center justify-between gap-2">
-          <span className="font-bold text-emerald-300">
-            Pagos: {INSTRUCCION_PAGO}
+          <span className="font-mono text-sm font-bold text-white">
+            {CELULAR_COBRO}
           </span>
           <button
             type="button"
