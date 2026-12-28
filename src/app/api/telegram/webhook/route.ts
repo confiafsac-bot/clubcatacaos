@@ -1,193 +1,158 @@
 ﻿import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-type TelegramCallbackUpdate = {
-  callback_query?: {
-    id: string;
-    data?: string;
-    from?: { id?: number };
-    message?: {
-      message_id: number;
-      chat: { id: number | string };
-    };
-  };
-};
-type PagoConciliacionRow = {
-  id: string;
-  tipo: 'socio_pase' | 'comercio_mensualidad' | string;
-  referencia_id: string;
-  codigo_ref?: string | null;
-  estado: 'pendiente' | 'aprobado' | 'rechazado' | string;
-};
 function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  const key = (
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  )?.trim();
   if (!url || !key) return null;
   return createClient(url, key, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 }
-async function responderCallback(callbackQueryId: string, text: string) {
+async function telegramPost(method: string, payload: Record<string, unknown>) {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
-  if (!token) return;
-  await fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
+  if (!token) return null;
+  const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      callback_query_id: callbackQueryId,
-      text,
-      show_alert: false,
-    }),
-  }).catch(() => {});
-}
-async function editarMensaje(
-  chatId: number | string,
-  messageId: number,
-  texto: string
-) {
-  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
-  if (!token) return;
-  await fetch(`https://api.telegram.org/bot${token}/editMessageReplyMarkup`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      chat_id: chatId,
-      message_id: messageId,
-      reply_markup: { inline_keyboard: [] },
-    }),
-  }).catch(() => {});
-  await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      chat_id: chatId,
-      reply_to_message_id: messageId,
-      text: texto,
-    }),
-  }).catch(() => {});
-}
-export async function GET() {
-  return NextResponse.json({
-    ok: true,
-    route: '/api/telegram/webhook',
-    methods: ['POST'],
+    body: JSON.stringify(payload),
   });
+  return res.json().catch(() => null);
+}
+function normalizarCodigo(raw: string): string {
+  return raw.trim().toUpperCase().replace(/\s+/g, '-');
+}
+function extraerObservaciones(raw: unknown): {
+  nombre?: string | null;
+  whatsapp?: string | null;
+  dni?: string | null;
+  plan?: string | null;
+  vigencia_dias?: number | null;
+} {
+  if (!raw) return {};
+  if (typeof raw === 'object') {
+    return raw as Record<string, never>;
+  }
+  if (typeof raw === 'string') {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return {};
+    }
+  }
+  return {};
 }
 export async function POST(req: NextRequest) {
-  const expectedSecret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
-  const headerSecret = req.headers.get('x-telegram-bot-api-secret-token')?.trim();
-  if (expectedSecret && headerSecret !== expectedSecret) {
-    return NextResponse.json({ error: 'No autorizado.' }, { status: 401 });
-  }
-  let update: TelegramCallbackUpdate;
-  try {
-    update = (await req.json()) as TelegramCallbackUpdate;
-  } catch {
-    return NextResponse.json({ error: 'JSON inválido.' }, { status: 400 });
-  }
-  const cb = update.callback_query;
-  if (!cb?.data || !cb.message) {
-    return NextResponse.json({ ok: true });
-  }
-  const adminChatId = process.env.TELEGRAM_ADMIN_CHAT_ID?.trim();
-  const senderId = cb.from?.id ? String(cb.from.id) : '';
-  const chatId = String(cb.message.chat.id);
-  if (adminChatId && senderId !== adminChatId && chatId !== adminChatId) {
-    await responderCallback(cb.id, 'Sin permiso de administrador.');
-    return NextResponse.json({ ok: true });
-  }
-  const partes = cb.data.split(':');
-  if (partes.length !== 3 || partes[0] !== 'pago') {
-    await responderCallback(cb.id, 'Acción no reconocida.');
-    return NextResponse.json({ ok: true });
-  }
-  const [, accion, pagoId] = partes;
-  const aprobar = accion === 'aprobar';
-  const rechazar = accion === 'rechazar';
-  if (!aprobar && !rechazar) {
-    await responderCallback(cb.id, 'Acción inválida.');
-    return NextResponse.json({ ok: true });
+  const webhookSecret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
+  if (webhookSecret) {
+    const headerSecret = req.headers.get('x-telegram-bot-api-secret-token')?.trim();
+    if (headerSecret !== webhookSecret) {
+      return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
+    }
   }
   const supabase = getSupabaseAdmin();
   if (!supabase) {
-    await responderCallback(cb.id, 'Falta SERVICE_ROLE_KEY.');
+    return NextResponse.json(
+      { ok: false, error: 'Supabase no configurado.' },
+      { status: 500 }
+    );
+  }
+  const update = await req.json().catch(() => null);
+  const callback = update?.callback_query;
+  if (!callback) {
     return NextResponse.json({ ok: true });
   }
-  const { data: pagoData, error: pagoErr } = await supabase
+  const callbackId = String(callback.id ?? '');
+  const data = String(callback.data ?? '');
+  const chatId = callback.message?.chat?.id;
+  const messageId = callback.message?.message_id;
+  const textoOriginal = String(callback.message?.text ?? '');
+  // Esperamos formato: pago:aprobar:<id> o pago:rechazar:<id>
+  const match = data.match(/^pago:(aprobar|rechazar):(.+)$/);
+  if (!match) {
+    await telegramPost('answerCallbackQuery', {
+      callback_query_id: callbackId,
+      text: 'Acción no reconocida.',
+    });
+    return NextResponse.json({ ok: true });
+  }
+  const accion = match[1];
+  const pagoId = match[2].trim();
+  const { data: pago, error: errPago } = await supabase
     .from('pagos_conciliacion')
-    .select('id, tipo, referencia_id, codigo_ref, estado')
+    .select('*')
     .eq('id', pagoId)
     .maybeSingle();
-  const pago = pagoData as PagoConciliacionRow | null;
-  if (pagoErr || !pago) {
-    await responderCallback(cb.id, 'Pago no encontrado.');
+  if (errPago || !pago) {
+    await telegramPost('answerCallbackQuery', {
+      callback_query_id: callbackId,
+      text: 'Pago no encontrado en pagos_conciliacion.',
+      show_alert: true,
+    });
     return NextResponse.json({ ok: true });
   }
-  const referenciaEtiqueta = pago.codigo_ref || pago.referencia_id;
-  if (pago.estado !== 'pendiente') {
-    await responderCallback(cb.id, `Ya estaba ${pago.estado}.`);
-    await editarMensaje(
-      cb.message.chat.id,
-      cb.message.message_id,
-      pago.estado === 'aprobado'
-        ? `✅ YA APROBADO: ${referenciaEtiqueta}`
-        : `❌ YA RECHAZADO: ${referenciaEtiqueta}`
-    );
-    return NextResponse.json({ ok: true });
-  }
-  const nuevoEstado = aprobar ? 'aprobado' : 'rechazado';
-  const { error: updateErr } = await supabase
+  const nuevoEstado = accion === 'aprobar' ? 'aprobado' : 'rechazado';
+  const { error: errUpdatePago } = await supabase
     .from('pagos_conciliacion')
-    .update({
-      estado: nuevoEstado,
-      revisado_en: new Date().toISOString(),
-    })
-    .eq('id', pagoId)
-    .eq('estado', 'pendiente');
-  if (updateErr) {
-    await responderCallback(cb.id, 'Error al actualizar pago.');
+    .update({ estado: nuevoEstado })
+    .eq('id', pagoId);
+  if (errUpdatePago) {
+    await telegramPost('answerCallbackQuery', {
+      callback_query_id: callbackId,
+      text: `Error actualizando pago: ${errUpdatePago.message}`,
+      show_alert: true,
+    });
     return NextResponse.json({ ok: true });
   }
-  if (aprobar) {
-    if (pago.tipo === 'socio_pase') {
-      const ahora = new Date();
-      const venceEn = new Date(ahora);
-      venceEn.setDate(venceEn.getDate() + 15); // 15 días por defecto para pase masivo
-
-      const payloadActivacion = {
+  let detalleExtra = '';
+  if (accion === 'aprobar' && pago.tipo === 'socio_pase') {
+    const codigo = normalizarCodigo(String(pago.codigo_ref || pago.referencia_id || ''));
+    const obs = extraerObservaciones(pago.observaciones);
+    const tipoPase = 'visitante_ruta';
+    if (!codigo) {
+      detalleExtra = '\n\n⚠️ Pago aprobado, pero falta codigo_ref para crear el pase en pases_qr.';
+    } else {
+      const payloadPase: {
+        codigo: string;
+        tipo_pase: string;
+        activo: boolean;
+        dni?: string | null;
+      } = {
+        codigo,
+        tipo_pase: tipoPase,
         activo: true,
-        activado_en: ahora.toISOString(),
-        vence_en: venceEn.toISOString(),
       };
-
-      const { data: updatedById } = await supabase
-        .from('pases_qr')
-        .update(payloadActivacion)
-        .eq('id', pago.referencia_id)
-        .select('id');
-
-      if (!updatedById || updatedById.length === 0) {
-        await supabase
-          .from('pases_qr')
-          .update(payloadActivacion)
-          .eq('codigo', pago.codigo_ref || pago.referencia_id);
+      if (obs.dni) {
+        payloadPase.dni = String(obs.dni).trim();
       }
-    } else if (pago.tipo === 'comercio_mensualidad') {
-      await supabase
-        .from('comercios')
-        .update({ verificado: true, estado_operativo: 'activo' })
-        .eq('id', pago.referencia_id);
+      const { error: errPase } = await supabase
+        .from('pases_qr')
+        .upsert(payloadPase, { onConflict: 'codigo' });
+      if (errPase) {
+        console.error('[telegram-webhook] Error upsert pases_qr:', errPase);
+        detalleExtra = `\n\n⚠️ Pago aprobado, pero falló pases_qr: ${errPase.message}`;
+      } else {
+        detalleExtra = `\n\n✅ Pase activado en pases_qr: ${codigo} (activo = true)`;
+      }
     }
+  } else if (accion === 'rechazar') {
+    detalleExtra = '\n\n❌ Pago marcado como rechazado.';
+  } else {
+    detalleExtra = '\n\n✅ Pago de comercio aprobado.';
   }
-  await responderCallback(
-    cb.id,
-    aprobar ? 'Pago aprobado y activado.' : 'Pago rechazado.'
-  );
-  await editarMensaje(
-    cb.message.chat.id,
-    cb.message.message_id,
-    aprobar
-      ? `✅ APROBADO: ${referenciaEtiqueta}`
-      : `❌ RECHAZADO: ${referenciaEtiqueta}`
-  );
+  await telegramPost('answerCallbackQuery', {
+    callback_query_id: callbackId,
+    text: accion === 'aprobar' ? 'Pago aprobado.' : 'Pago rechazado.',
+  });
+  if (chatId && messageId) {
+    await telegramPost('editMessageText', {
+      chat_id: chatId,
+      message_id: messageId,
+      text: `${textoOriginal}${detalleExtra}`,
+      reply_markup: { inline_keyboard: [] },
+    });
+  }
   return NextResponse.json({ ok: true });
 }
