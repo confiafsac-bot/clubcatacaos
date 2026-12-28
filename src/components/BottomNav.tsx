@@ -1,13 +1,15 @@
 ﻿'use client';
+
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Suspense } from 'react';
+
 const ITEMS = [
   { href: '/', label: 'Inicio' },
   { href: '/pasaporte', label: 'Carnet' },
   { href: '/validar', label: 'Negocio' },
-  { href: '/afiliar', label: 'Afiliar' },
 ];
+
 function BottomNavInner() {
   const pathname = usePathname();
   return (
@@ -16,12 +18,14 @@ function BottomNavInner() {
         const active =
           item.href === '/'
             ? pathname === '/'
-            : pathname === item.href || pathname.startsWith(`${item.href}/`);
+            : pathname === item.href ||
+              pathname.startsWith(`${item.href}/`) ||
+              (item.href === '/validar' && pathname.startsWith('/afiliar'));
         return (
           <Link
             key={item.href}
             href={item.href}
-            className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+            className={`rounded-xl px-5 py-2 text-xs font-semibold transition ${
               active
                 ? 'bg-emerald-400/15 text-emerald-300 border border-emerald-400/40'
                 : 'text-slate-400 hover:text-white'
@@ -34,13 +38,14 @@ function BottomNavInner() {
     </div>
   );
 }
+
 function BottomNavFallback() {
   return (
     <div className="mx-auto flex max-w-5xl items-center justify-around px-2 py-2">
       {ITEMS.map((item) => (
         <span
           key={item.href}
-          className="rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-400"
+          className="rounded-xl px-5 py-2 text-xs font-semibold text-slate-400"
         >
           {item.label}
         </span>
@@ -48,6 +53,7 @@ function BottomNavFallback() {
     </div>
   );
 }
+
 export function BottomNav() {
   return (
     <nav

@@ -24,12 +24,33 @@ type PaseInfo = {
   titular?: string | null;
 };
 
+type EstadoComercio = {
+  id: string;
+  nombre: string;
+  rubro?: string | null;
+  verificado?: boolean | null;
+  estado_pago?: string | null;
+};
+
 const STORAGE_KEY = 'clubcatacaos_comercio_activo_id';
 
 function ValidarContenido() {
   const searchParams = useSearchParams();
   const queryComercioId = searchParams.get('comercio_id')?.trim() || '';
 
+  const [verificandoEstado, setVerificandoEstado] = useState(true);
+  const [comercioEstado, setComercioEstado] = useState<EstadoComercio | null>(null);
+
+  // Estados del formulario corto de afiliación (cuando es primera vez)
+  const [afilNombre, setAfilNombre] = useState('');
+  const [afilRubro, setAfilRubro] = useState('picanteria');
+  const [afilWhatsapp, setAfilWhatsapp] = useState('');
+  const [afilVoucherUrl, setAfilVoucherUrl] = useState('');
+  const [subiendoVoucher, setSubiendoVoucher] = useState(false);
+  const [enviandoAfiliacion, setEnviandoAfiliacion] = useState(false);
+  const [afilError, setAfilError] = useState<string | null>(null);
+
+  // Estados del panel intranet
   const [tab, setTab] = useState<Tab>('validar');
   const [comercioId, setComercioId] = useState('');
   const [codigoPase, setCodigoPase] = useState('');
@@ -42,31 +63,56 @@ function ValidarContenido() {
     null
   );
 
+  const consultarComercio = useCallback(async (idManual?: string) => {
+    setVerificandoEstado(true);
+    try {
+      const url = idManual
+        ? `/api/comercios/mi-cuenta?id=${encodeURIComponent(idManual)}`
+        : '/api/comercios/mi-cuenta';
+      const res = await fetch(url);
+      if (!res.ok) {
+        setComercioEstado(null);
+        return;
+      }
+      const data = await res.json();
+      if (data?.comercio?.id) {
+        const com = data.comercio as EstadoComercio;
+        setComercioEstado(com);
+        setComercioId(com.id);
+        try {
+          window.localStorage.setItem(STORAGE_KEY, com.id);
+        } catch {}
+      } else {
+        setComercioEstado(null);
+      }
+    } catch {
+      setComercioEstado(null);
+    } finally {
+      setVerificandoEstado(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (queryComercioId) {
       setComercioId(queryComercioId);
       try {
         window.localStorage.setItem(STORAGE_KEY, queryComercioId);
       } catch {}
+      void consultarComercio(queryComercioId);
       return;
     }
-    try {
-      const guardado = window.localStorage.getItem(STORAGE_KEY)?.trim();
-      if (guardado) setComercioId(guardado);
-    } catch {}
-  }, [queryComercioId]);
 
-  const guardarComercioId = (valor: string) => {
-    const limpio = valor.trim();
-    setComercioId(limpio);
+    let guardado = '';
     try {
-      if (limpio) {
-        window.localStorage.setItem(STORAGE_KEY, limpio);
-      } else {
-        window.localStorage.removeItem(STORAGE_KEY);
-      }
+      guardado = window.localStorage.getItem(STORAGE_KEY)?.trim() || '';
     } catch {}
-  };
+    if (guardado) {
+      setComercioId(guardado);
+      void consultarComercio(guardado);
+    } else {
+      void consultarComercio();
+    }
+  }, [queryComercioId, consultarComercio]);
 
   const cargarHistorial = useCallback(async (id: string) => {
     if (!id) return;
@@ -81,11 +127,99 @@ function ValidarContenido() {
     } catch {}
   }, []);
 
+  const estaActivo =
+    Boolean(comercioEstado?.verificado) ||
+    comercioEstado?.estado_pago === 'activo';
+
   useEffect(() => {
-    if (comercioId) {
-      cargarHistorial(comercioId);
+    if (comercioId && estaActivo) {
+      void cargarHistorial(comercioId);
     }
-  }, [comercioId, cargarHistorial]);
+  }, [comercioId, estaActivo, cargarHistorial]);
+
+  const handleVoucherChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setAfilError(null);
+    setSubiendoVoucher(true);
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      form.append('tipo', 'voucher');
+
+      const res = await fetch('/api/comercios/upload', {
+        method: 'POST',
+        body: form,
+      });
+      const data = await res.json();
+      if (!res.ok || !data.url) {
+        throw new Error(data.error || 'No se pudo subir el voucher.');
+      }
+      setAfilVoucherUrl(String(data.url));
+    } catch (err) {
+      setAfilError(err instanceof Error ? err.message : 'Error al subir voucher.');
+    } finally {
+      setSubiendoVoucher(false);
+    }
+  };
+
+  const handleAfiliarSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAfilError(null);
+
+    if (!afilNombre.trim()) {
+      setAfilError('Ingresa el nombre del comercio.');
+      return;
+    }
+    if (!afilVoucherUrl) {
+      setAfilError('Adjunta la foto del voucher de pago para enviar a Telegram.');
+      return;
+    }
+
+    setEnviandoAfiliacion(true);
+    try {
+      const res = await fetch('/api/comercios', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nombre: afilNombre.trim(),
+          rubro: afilRubro,
+          whatsapp: afilWhatsapp.trim() || null,
+          voucher_url: afilVoucherUrl,
+          estado_pago: 'pendiente_validacion',
+          verificado: false,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.comercio?.id) {
+        setAfilError(data.error || 'No se pudo registrar el comercio.');
+        return;
+      }
+
+      const nuevo = data.comercio as EstadoComercio;
+      setComercioEstado(nuevo);
+      setComercioId(nuevo.id);
+      try {
+        window.localStorage.setItem(STORAGE_KEY, String(nuevo.id));
+      } catch {}
+    } catch {
+      setAfilError('Error de red al registrar el comercio.');
+    } finally {
+      setEnviandoAfiliacion(false);
+    }
+  };
+
+  const reiniciarComercio = () => {
+    try {
+      window.localStorage.removeItem(STORAGE_KEY);
+    } catch {}
+    setComercioEstado(null);
+    setComercioId('');
+    setAfilNombre('');
+    setAfilWhatsapp('');
+    setAfilVoucherUrl('');
+    setAfilError(null);
+  };
 
   const consultarPase = async (codigoManual?: string) => {
     const objetivo = (codigoManual ?? codigoPase).trim().toUpperCase();
@@ -115,7 +249,7 @@ function ValidarContenido() {
     setAviso(null);
 
     if (!comercioId.trim()) {
-      setAviso({ tipo: 'err', texto: 'Ingresa o fija el ID del comercio.' });
+      setAviso({ tipo: 'err', texto: 'Falta el ID del comercio.' });
       return;
     }
     if (!codigoPase.trim()) {
@@ -174,13 +308,153 @@ function ValidarContenido() {
     );
   }).length;
 
+  // Cargando estado inicial
+  if (verificandoEstado) {
+    return (
+      <main className="min-h-screen bg-[#0b1318] px-4 py-10 text-sm text-slate-400">
+        <div className="mx-auto max-w-xl">Verificando estado del negocio...</div>
+      </main>
+    );
+  }
+
+  // PASO 1: Primera vez (no tiene negocio) -> Formulario corto de afiliación
+  if (!comercioEstado) {
+    return (
+      <main className="min-h-screen bg-[#0b1318] px-4 py-8 pb-24 text-white">
+        <div className="mx-auto max-w-xl space-y-5">
+          <div>
+            <span className="inline-flex items-center gap-2 rounded-full border border-teal-400/40 bg-teal-500/10 px-3 py-1 text-[11px] font-semibold text-teal-200">
+              Afiliación de Negocio
+            </span>
+            <h1 className="mt-2 text-2xl font-bold">Suma tu negocio al directorio</h1>
+            <p className="mt-1 text-xs text-slate-400">
+              Envía tus datos básicos y el voucher. Luego de aprobarlo en Telegram, entrarás directo a tu panel para agregar logo, banner y beneficios.
+            </p>
+          </div>
+
+          {afilError && (
+            <div className="rounded-xl border border-rose-500/40 bg-rose-950/70 px-4 py-3 text-xs text-rose-200">
+              {afilError}
+            </div>
+          )}
+
+          <form
+            onSubmit={handleAfiliarSubmit}
+            className="space-y-4 rounded-2xl border border-slate-800 bg-[#111c23] p-5"
+          >
+            <div>
+              <label className="mb-1 block text-xs text-slate-300">
+                Nombre del negocio *
+              </label>
+              <input
+                value={afilNombre}
+                onChange={(e) => setAfilNombre(e.target.value)}
+                required
+                className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm outline-none focus:border-teal-400"
+              />
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">Rubro</label>
+                <select
+                  value={afilRubro}
+                  onChange={(e) => setAfilRubro(e.target.value)}
+                  className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm outline-none focus:border-teal-400"
+                >
+                  <option value="picanteria">Picantería</option>
+                  <option value="artesania">Artesanía</option>
+                  <option value="hospedaje">Hoteles / Hospedaje</option>
+                  <option value="tour">Tours</option>
+                  <option value="otro">Otros</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">WhatsApp</label>
+                <input
+                  value={afilWhatsapp}
+                  onChange={(e) => setAfilWhatsapp(e.target.value)}
+                  placeholder="969..."
+                  className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm outline-none focus:border-teal-400"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs text-slate-300">
+                Foto del voucher de pago *
+              </label>
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={handleVoucherChange}
+                className="w-full text-xs text-slate-300"
+              />
+              {subiendoVoucher && (
+                <p className="mt-1 text-[11px] text-slate-400">Subiendo voucher...</p>
+              )}
+              {afilVoucherUrl && (
+                <p className="mt-1 truncate text-[11px] text-teal-300">
+                  Voucher listo para enviar a Telegram
+                </p>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={enviandoAfiliacion || subiendoVoucher}
+              className="w-full rounded-xl bg-teal-400 py-3 text-sm font-bold text-slate-950 hover:bg-teal-300 disabled:opacity-50"
+            >
+              {enviandoAfiliacion ? 'ENVIANDO...' : 'ENVIAR VOUCHER Y SOLICITAR ALTA'}
+            </button>
+          </form>
+        </div>
+      </main>
+    );
+  }
+
+  // PASO 2: Solicitud enviada, esperando aprobación en Telegram
+  if (!estaActivo) {
+    return (
+      <main className="min-h-screen bg-[#0b1318] px-4 py-8 pb-24 text-white">
+        <div className="mx-auto max-w-xl space-y-4 rounded-2xl border border-teal-500/30 bg-[#111c23] p-6">
+          <p className="text-xs font-semibold uppercase tracking-wide text-teal-300">
+            Solicitud en revisión
+          </p>
+          <h1 className="text-xl font-bold">{comercioEstado.nombre}</h1>
+          <p className="text-xs text-slate-300">
+            Tu voucher ya fue enviado para validación. Apenas se apruebe en Telegram, al presionar Negocio entrarás directo a tu panel para completar logo, banner, beneficios y productos.
+          </p>
+          <div className="flex flex-wrap gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => void consultarComercio(comercioEstado.id)}
+              className="rounded-xl bg-teal-400 px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-teal-300"
+            >
+              Actualizar estado
+            </button>
+            <button
+              type="button"
+              onClick={reiniciarComercio}
+              className="rounded-xl border border-slate-700 px-4 py-2.5 text-xs text-slate-300"
+            >
+              Registrar otro negocio
+            </button>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  // PASO 3: Negocio activado -> Panel Intranet directo
   return (
-    <main className="min-h-screen bg-[#0b1318] px-4 py-7 text-white">
+    <main className="min-h-screen bg-[#0b1318] px-4 py-7 pb-24 text-white">
       <div className="mx-auto max-w-2xl space-y-5">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <span className="inline-flex items-center gap-2 rounded-full border border-teal-400/40 bg-teal-500/10 px-3 py-1 text-[11px] font-semibold text-teal-200">
-              Modo Comercio · Intranet
+              {comercioEstado.nombre} · Activo
             </span>
             <h1 className="mt-2 text-2xl font-bold">Panel del Comercio</h1>
           </div>
@@ -202,24 +476,6 @@ function ValidarContenido() {
             )}
           </div>
         </header>
-
-        {/* Selector persistente del comercio */}
-        <div className="rounded-2xl border border-slate-800 bg-[#111c23] p-4 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <label className="text-xs font-semibold text-slate-300">
-              ID del comercio activo (se guarda en este dispositivo)
-            </label>
-            <span className="text-xs text-teal-300">
-              Canjes del mes: <strong>{canjesDelMes}</strong>
-            </span>
-          </div>
-          <input
-            value={comercioId}
-            onChange={(e) => guardarComercioId(e.target.value)}
-            placeholder="Pega el UUID de tu comercio..."
-            className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm text-white outline-none focus:border-teal-400"
-          />
-        </div>
 
         {/* Navegación de pestañas */}
         <nav className="grid grid-cols-4 gap-2 rounded-2xl border border-slate-800 bg-[#111c23] p-1.5 text-xs font-semibold">
@@ -260,9 +516,14 @@ function ValidarContenido() {
 
         {tab === 'validar' && (
           <section className="space-y-4">
+            <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-[#111c23] px-4 py-2.5 text-xs">
+              <span className="text-slate-400">Canjes del mes</span>
+              <strong className="text-teal-300">{canjesDelMes}</strong>
+            </div>
+
             <QrScannerBox
               onDetected={(code: string) => {
-                consultarPase(code);
+                void consultarPase(code);
               }}
             />
 
@@ -279,7 +540,7 @@ function ValidarContenido() {
                 />
                 <button
                   type="button"
-                  onClick={() => consultarPase()}
+                  onClick={() => void consultarPase()}
                   className="rounded-xl border border-teal-400/50 bg-teal-500/15 px-4 py-2.5 text-xs font-semibold text-teal-200"
                 >
                   Verificar
@@ -348,7 +609,7 @@ function ValidarContenido() {
               <h2 className="text-base font-bold">Historial de canjes</h2>
               <button
                 type="button"
-                onClick={() => comercioId && cargarHistorial(comercioId)}
+                onClick={() => comercioId && void cargarHistorial(comercioId)}
                 className="text-xs font-semibold text-teal-300 hover:underline"
               >
                 Actualizar
@@ -391,7 +652,18 @@ function ValidarContenido() {
         )}
 
         {tab === 'cuenta' && (
-          <MiCuentaComercio comercioId={comercioId} />
+          <div className="space-y-3">
+            <MiCuentaComercio comercioId={comercioId} />
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={reiniciarComercio}
+                className="rounded-xl border border-slate-700 px-3 py-2 text-xs text-slate-400 hover:text-white"
+              >
+                Cambiar o registrar otro negocio
+              </button>
+            </div>
+          </div>
         )}
 
         {tab === 'referidos' && (
@@ -403,15 +675,11 @@ function ValidarContenido() {
             </p>
             <div className="rounded-xl border border-slate-700 bg-[#0b1318] p-3 text-xs text-teal-200 break-all">
               {typeof window !== 'undefined'
-                ? `${window.location.origin}/afiliar?ref=${encodeURIComponent(
+                ? `${window.location.origin}/validar?ref=${encodeURIComponent(
                     comercioId || 'COMERCIO'
                   )}`
-                : `/afiliar?ref=${comercioId || 'COMERCIO'}`}
+                : `/validar?ref=${comercioId || 'COMERCIO'}`}
             </div>
-            <p className="text-xs text-slate-500">
-              Estado de comisiones: en configuración hasta cerrar la regla de
-              liquidación en base de datos.
-            </p>
           </section>
         )}
       </div>
