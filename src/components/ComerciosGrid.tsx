@@ -1,8 +1,6 @@
-'use client';
-
+﻿'use client';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
-
 export type ComercioItem = {
   id: string;
   nombre: string;
@@ -16,11 +14,9 @@ export type ComercioItem = {
   verificado?: boolean | null;
   estado_pago?: string | null;
 };
-
 type Props = {
   comercios: ComercioItem[];
 };
-
 const FILTROS = [
   { key: 'todos', label: 'Todos' },
   { key: 'picanteria', label: 'Picanterías' },
@@ -29,17 +25,21 @@ const FILTROS = [
   { key: 'tour', label: 'Tours' },
   { key: 'otro', label: 'Otros' },
 ];
-
+const ETIQUETA_RUBRO: Record<string, string> = {
+  picanteria: 'Picantería',
+  artesania: 'Artesanía',
+  hospedaje: 'Hospedaje',
+  tour: 'Tour',
+  otro: 'Comercio',
+};
 export function ComerciosGrid({ comercios }: Props) {
   const [rubroActivo, setRubroActivo] = useState('todos');
-
   const filtrados = useMemo(() => {
     if (rubroActivo === 'todos') return comercios;
     return comercios.filter(
       (c) => (c.rubro || 'otro').toLowerCase() === rubroActivo
     );
   }, [comercios, rubroActivo]);
-
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-2">
@@ -61,7 +61,6 @@ export function ComerciosGrid({ comercios }: Props) {
           );
         })}
       </div>
-
       {filtrados.length === 0 ? (
         <div className="rounded-2xl border border-slate-800 bg-[#111c23] p-6 text-center text-sm text-slate-400">
           No hay comercios en este rubro todavía.
@@ -73,11 +72,12 @@ export function ComerciosGrid({ comercios }: Props) {
               comercio.fotos_urls?.[0] || comercio.logo_url || null;
             const tieneLogoDistinto =
               Boolean(comercio.logo_url) && comercio.logo_url !== portada;
-
+            const rubroKey = (comercio.rubro || 'otro').toLowerCase();
+            const rubroTexto = ETIQUETA_RUBRO[rubroKey] || comercio.rubro || 'Comercio';
             return (
               <Link
                 key={comercio.id}
-                href={`/comercios/${comercio.id}`}
+                href={`/comercios/${encodeURIComponent(comercio.id)}`}
                 className="group overflow-hidden rounded-2xl border border-slate-800 bg-[#111c23] transition hover:border-teal-400/60"
               >
                 <div className="relative h-40 w-full bg-[#070c12]">
@@ -95,7 +95,6 @@ export function ComerciosGrid({ comercios }: Props) {
                       Sin portada
                     </div>
                   )}
-
                   {comercio.logo_url && (
                     <div
                       className={`absolute bottom-2.5 left-3 flex h-12 w-12 items-center justify-center overflow-hidden rounded-xl border-2 border-[#111c23] bg-slate-950 shadow ${
@@ -114,11 +113,10 @@ export function ComerciosGrid({ comercios }: Props) {
                     </div>
                   )}
                 </div>
-
                 <div className="space-y-2 p-4">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-teal-300">
-                      {comercio.rubro || 'otro'}
+                      {rubroTexto}
                     </span>
                     {comercio.verificado && (
                       <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
@@ -126,23 +124,19 @@ export function ComerciosGrid({ comercios }: Props) {
                       </span>
                     )}
                   </div>
-
                   <h3 className="text-base font-bold text-white group-hover:text-teal-300">
                     {comercio.nombre}
                   </h3>
-
                   {comercio.direccion && (
                     <p className="line-clamp-1 text-xs text-slate-400">
                       {comercio.direccion}
                     </p>
                   )}
-
                   {comercio.descripcion && (
                     <p className="line-clamp-2 text-xs text-slate-300">
                       {comercio.descripcion}
                     </p>
                   )}
-
                   <div className="flex items-center justify-between pt-1 text-xs text-slate-400">
                     <span>{comercio.precio_referencia || 'Consultar'}</span>
                     <span className="font-semibold text-teal-300">
