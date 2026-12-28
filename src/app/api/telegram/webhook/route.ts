@@ -68,12 +68,14 @@ export async function POST(req: NextRequest) {
   const messageId = callback.message?.message_id;
   const textoOriginal = String(callback.message?.text ?? callback.message?.caption ?? '');
 
-  // Formato 1: activación directa de negocio/comercio
-  const negocioMatch = data.match(/^(?:negocio|comercio):(aprobar|activar|rechazar):(.+)$/);
+  // Formato 1: activación directa de negocio/comercio (incluye com_ok / com_no / com_rechazar)
+  const negocioMatch = data.match(
+    /^(?:(?:negocio|comercio):(aprobar|activar|rechazar)|com_(ok|no|rechazar)):\s*(.+)$/i
+  );
   if (negocioMatch) {
-    const accion = negocioMatch[1];
-    const comercioId = negocioMatch[2].trim();
-    const aprobar = accion === 'aprobar' || accion === 'activar';
+    const accion = (negocioMatch[1] || negocioMatch[2]).toLowerCase();
+    const comercioId = negocioMatch[3].trim();
+    const aprobar = accion === 'aprobar' || accion === 'activar' || accion === 'ok';
 
     const { error } = await supabase
       .from('comercios')
@@ -112,7 +114,7 @@ export async function POST(req: NextRequest) {
   }
 
   // Formato 2: conciliación en pagos_conciliacion
-  const pagoMatch = data.match(/^pago:(aprobar|rechazar):(.+)$/);
+  const pagoMatch = data.match(/^pago:(aprobar|rechazar):\s*(.+)$/i);
   if (!pagoMatch) {
     await telegramPost('answerCallbackQuery', {
       callback_query_id: callbackId,
@@ -122,7 +124,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true });
   }
 
-  const accion = pagoMatch[1];
+  const accion = pagoMatch[1].toLowerCase();
   const pagoId = pagoMatch[2].trim();
 
   const { data: pago, error: errPago } = await supabase
