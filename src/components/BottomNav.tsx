@@ -1,61 +1,40 @@
 ﻿'use client';
-
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Suspense } from 'react';
-
-function BottomNavInner() {
+const ITEMS = [
+  { href: '/', label: 'Inicio' },
+  { href: '/pasaporte', label: 'Carnet' },
+  { href: '/validar', label: 'Negocio' },
+  { href: '/afiliar', label: 'Afiliar' },
+];
+export function BottomNav() {
   const pathname = usePathname();
-
-  const isHome = pathname === '/';
-  const isPassport = pathname.startsWith('/pasaporte');
-  const isValidate = pathname.startsWith('/validar');
-  const isAffiliate = pathname.startsWith('/afiliar');
-
   return (
-    <nav className="fixed bottom-0 inset-x-0 z-40 border-t border-slate-800 bg-[#0b1318]/95 backdrop-blur">
-      <div className="mx-auto grid max-w-2xl grid-cols-4 px-2 py-2 text-center text-xs font-semibold">
-        <Link
-          href="/"
-          className={`rounded-xl py-1.5 ${
-            isHome ? 'bg-teal-400/15 text-teal-300' : 'text-slate-400 hover:text-white'
-          }`}
-        >
-          Inicio
-        </Link>
-        <Link
-          href="/pasaporte"
-          className={`rounded-xl py-1.5 ${
-            isPassport ? 'bg-teal-400/15 text-teal-300' : 'text-slate-400 hover:text-white'
-          }`}
-        >
-          Pasaporte
-        </Link>
-        <Link
-          href="/oficina"
-          className={`rounded-xl py-1.5 ${
-            isValidate ? 'bg-teal-400/15 text-teal-300' : 'text-slate-400 hover:text-white'
-          }`}
-        >
-          Validar
-        </Link>
-        <Link
-          href="/afiliar"
-          className={`rounded-xl py-1.5 ${
-            isAffiliate ? 'bg-teal-400/15 text-teal-300' : 'text-slate-400 hover:text-white'
-          }`}
-        >
-          Afiliar
-        </Link>
+    <nav
+      aria-label="Navegación principal"
+      className="fixed bottom-0 inset-x-0 z-40 border-t border-slate-800 bg-[#0b121c]/95 backdrop-blur"
+    >
+      <div className="mx-auto flex max-w-5xl items-center justify-around px-2 py-2">
+        {ITEMS.map((item) => {
+          const active =
+            item.href === '/'
+              ? pathname === '/'
+              : pathname === item.href || pathname.startsWith(`${item.href}/`);
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                active
+                  ? 'bg-emerald-400/15 text-emerald-300 border border-emerald-400/40'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              {item.label}
+            </Link>
+          );
+        })}
       </div>
     </nav>
-  );
-}
-
-export function BottomNav() {
-  return (
-    <Suspense fallback={null}>
-      <BottomNavInner />
-    </Suspense>
   );
 }
