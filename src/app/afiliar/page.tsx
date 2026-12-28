@@ -13,47 +13,35 @@ export default function AfiliarPage() {
   const [nombre, setNombre] = useState('');
   const [rubro, setRubro] = useState('picanteria');
   const [whatsapp, setWhatsapp] = useState('');
-  const [direccion, setDireccion] = useState('');
-  const [precioReferencia, setPrecioReferencia] = useState('');
-  const [descripcion, setDescripcion] = useState('');
-  const [logoUrl, setLogoUrl] = useState('');
-  const [portadaUrl, setPortadaUrl] = useState('');
+  const [voucherUrl, setVoucherUrl] = useState('');
+  const [subiendoVoucher, setSubiendoVoucher] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [creado, setCreado] = useState<ComercioRegistrado | null>(null);
 
-  const subirArchivo = async (file: File, tipo: 'logo' | 'portada') => {
-    const form = new FormData();
-    form.append('file', file);
-    form.append('tipo', tipo);
-
-    const res = await fetch('/api/comercios/upload', {
-      method: 'POST',
-      body: form,
-    });
-    const data = await res.json();
-    if (!res.ok || !data.url) {
-      throw new Error(data.error || `No se pudo subir ${tipo}.`);
-    }
-    return String(data.url);
-  };
-
-  const handleFileChange = async (
-    e: React.ChangeEvent<HTMLInputElement>,
-    tipo: 'logo' | 'portada'
-  ) => {
+  const handleVoucherChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setError(null);
-    setEnviando(true);
+    setSubiendoVoucher(true);
     try {
-      const url = await subirArchivo(file, tipo);
-      if (tipo === 'logo') setLogoUrl(url);
-      else setPortadaUrl(url);
+      const form = new FormData();
+      form.append('file', file);
+      form.append('tipo', 'voucher');
+
+      const res = await fetch('/api/comercios/upload', {
+        method: 'POST',
+        body: form,
+      });
+      const data = await res.json();
+      if (!res.ok || !data.url) {
+        throw new Error(data.error || 'No se pudo subir el voucher.');
+      }
+      setVoucherUrl(String(data.url));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al subir imagen.');
+      setError(err instanceof Error ? err.message : 'Error al subir voucher.');
     } finally {
-      setEnviando(false);
+      setSubiendoVoucher(false);
     }
   };
 
@@ -63,6 +51,10 @@ export default function AfiliarPage() {
 
     if (!nombre.trim()) {
       setError('Ingresa el nombre del comercio.');
+      return;
+    }
+    if (!voucherUrl) {
+      setError('Adjunta la foto del voucher de pago para enviar a Telegram.');
       return;
     }
 
@@ -75,12 +67,9 @@ export default function AfiliarPage() {
           nombre: nombre.trim(),
           rubro,
           whatsapp: whatsapp.trim() || null,
-          direccion: direccion.trim() || null,
-          precio_referencia: precioReferencia.trim() || null,
-          descripcion: descripcion.trim() || null,
-          logo_url: logoUrl.trim() || null,
-          portada_url: portadaUrl.trim() || null,
-          fotos_urls: portadaUrl.trim() ? [portadaUrl.trim()] : [],
+          voucher_url: voucherUrl,
+          estado_pago: 'pendiente_validacion',
+          verificado: false,
         }),
       });
       const data = await res.json();
@@ -105,11 +94,7 @@ export default function AfiliarPage() {
     setCreado(null);
     setNombre('');
     setWhatsapp('');
-    setDireccion('');
-    setPrecioReferencia('');
-    setDescripcion('');
-    setLogoUrl('');
-    setPortadaUrl('');
+    setVoucherUrl('');
     setError(null);
   };
 
@@ -122,7 +107,7 @@ export default function AfiliarPage() {
             href="/validar"
             className="rounded-xl border border-teal-400/40 bg-teal-500/10 px-3 py-2 text-xs font-semibold text-teal-200 hover:bg-teal-500/20"
           >
-            Ir a Validar QR
+            Ir a Negocio
           </Link>
         </div>
 
@@ -183,86 +168,38 @@ export default function AfiliarPage() {
               </div>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs text-slate-300">
-                  Dirección
-                </label>
-                <input
-                  value={direccion}
-                  onChange={(e) => setDireccion(e.target.value)}
-                  placeholder="Calle Comercio..."
-                  className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm outline-none focus:border-teal-400"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs text-slate-300">
-                  Precio de referencia
-                </label>
-                <input
-                  value={precioReferencia}
-                  onChange={(e) => setPrecioReferencia(e.target.value)}
-                  placeholder="S/. 25 - 60"
-                  className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm outline-none focus:border-teal-400"
-                />
-              </div>
-            </div>
-
             <div>
               <label className="mb-1 block text-xs text-slate-300">
-                Descripción
+                Foto del voucher de pago *
               </label>
-              <textarea
-                rows={3}
-                value={descripcion}
-                onChange={(e) => setDescripcion(e.target.value)}
-                className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm outline-none focus:border-teal-400"
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={handleVoucherChange}
+                className="w-full text-xs text-slate-300"
               />
+              {subiendoVoucher && (
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Subiendo voucher...
+                </p>
+              )}
+              {voucherUrl && (
+                <p className="mt-1 truncate text-[11px] text-teal-300">
+                  Voucher listo para enviar a Telegram
+                </p>
+              )}
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs text-slate-300">
-                  Logo
-                </label>
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  onChange={(e) => handleFileChange(e, 'logo')}
-                  className="w-full text-xs text-slate-300"
-                />
-                {logoUrl && (
-                  <p className="mt-1 truncate text-[11px] text-teal-300">
-                    Logo subido
-                  </p>
-                )}
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs text-slate-300">
-                  Portada
-                </label>
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  onChange={(e) => handleFileChange(e, 'portada')}
-                  className="w-full text-xs text-slate-300"
-                />
-                {portadaUrl && (
-                  <p className="mt-1 truncate text-[11px] text-teal-300">
-                    Portada subida
-                  </p>
-                )}
-              </div>
-            </div>
+            <p className="text-[11px] text-slate-400">
+              Tras el alta en Telegram, podrás completar logo, portada, dirección y precios en Negocio → Mi cuenta.
+            </p>
 
             <button
               type="submit"
-              disabled={enviando}
+              disabled={enviando || subiendoVoucher}
               className="w-full rounded-xl bg-teal-400 py-3 text-sm font-bold text-slate-950 hover:bg-teal-300 disabled:opacity-50"
             >
-              {enviando ? 'GUARDANDO...' : 'REGISTRAR COMERCIO'}
+              {enviando ? 'ENVIANDO...' : 'ENVIAR VOUCHER Y SOLICITAR ALTA'}
             </button>
           </form>
         )}
