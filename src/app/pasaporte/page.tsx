@@ -17,7 +17,7 @@ type EstadoPasaporteApi = {
   motivo?: string | null;
 };
 
-const STORAGE_CODE_KEY = 'clubcatacaos_pasaporte_codigo';
+const STORAGE_MI_CARNET_KEY = 'clubcatacaos_mi_carnet_codigo';
 
 function normalizarCodigo(raw: string): string {
   return raw.trim().toUpperCase().replace(/\s+/g, '-');
@@ -28,14 +28,7 @@ function normalizarPlan(raw: unknown): PlanVigencia {
   return val === '365d' || val === 'anual' || val === '365' ? '365d' : '15d';
 }
 
-function calcularEstadoLocal(data: EstadoPasaporteApi | null): {
-  vigente: boolean;
-  vencido: boolean;
-  diasRestantes: number | null;
-  venceEnLabel: string | null;
-  plan: PlanVigencia;
-  planLabel: string;
-} {
+function evaluarVigencia(data: EstadoPasaporteApi | null) {
   const plan = normalizarPlan(data?.plan_vigencia ?? data?.plan ?? '15d');
   const planLabel =
     plan === '365d' ? 'Plan Anual (365 días)' : 'Plan Pase (15 días · S/ 5)';
@@ -44,8 +37,8 @@ function calcularEstadoLocal(data: EstadoPasaporteApi | null): {
     return {
       vigente: false,
       vencido: false,
-      diasRestantes: null,
-      venceEnLabel: null,
+      diasRestantes: null as number | null,
+      venceEnLabel: null as string | null,
       plan,
       planLabel,
     };
@@ -70,7 +63,7 @@ function calcularEstadoLocal(data: EstadoPasaporteApi | null): {
 
   const marcadoVigente =
     data.vigente !== undefined ? Boolean(data.vigente) : Boolean(data.activo);
-  const expiradoPorFecha = venceMs !== null ? venceMs <= Date.now() : false;
+  const expiradoPorFecha = venceMs !== null ? venceMs <= Date.now() : true;
   const expiradoPorDias = diasRestantes !== null ? diasRestantes <= 0 : false;
 
   const vigente = marcadoVigente && !expiradoPorFecha && !expiradoPorDias;
@@ -95,98 +88,122 @@ function calcularEstadoLocal(data: EstadoPasaporteApi | null): {
 }
 
 export default function PasaportePage() {
-  const [codigoInput, setCodigoInput] = useState('');
-  const [codigoActivo, setCodigoActivo] = useState('');
-  const [estadoApi, setEstadoApi] = useState<EstadoPasaporteApi | null>(null);
-  const [cargando, setCargando] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  // Estado exclusivo de TU carnet (nunca se sobreescribe al consultar otro código)
+  const [miCodigo, setMiCodigo] = useState('');
+  const [miCarnet, setMiCarnet] = useState<EstadoPasaporteApi | null>(null);
+  const [cargandoMio, setCargandoMio] = useState(true);
 
-  // Selector de plan: 15 días (S/ 5.00) o Anual (365 días)
+  // Buscador de inspección puntual (solo lectura, no altera tu QR)
+  const [codigoConsulta, setCodigoConsulta] = useState('');
+  const [resultadoConsulta, setResultadoConsulta] =
+    useState<EstadoPasaporteApi | null>(null);
+  const [consultando, setConsultando] = useState(false);
+
+  // Pago / activación de TU carnet
   const [planSeleccionado, setPlanSeleccionado] = useState<PlanVigencia>('15d');
-  const [mostrarRenovacion, setMostrarRenovacion] = useState(false);
-
-  // Datos para solicitar/renovar pase
   const [titular, setTitular] = useState('');
   const [dni, setDni] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
   const [voucherUrl, setVoucherUrl] = useState('');
   const [subiendoVoucher, setSubiendoVoucher] = useState(false);
   const [enviandoPago, setEnviandoPago] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [avisoPago, setAvisoPago] = useState<string | null>(null);
 
-  const consultarServidor = useCallback(async (codigoRaw: string) => {
+  const fetchEstadoCodigo = useCallback(async (codigoRaw: string) => {
     const limpio = normalizarCodigo(codigoRaw);
-    if (!limpio) {
-      setEstadoApi(null);
-      setCargando(false);
-      return;
+    if (!limpio) return null;
+    const res = await fetch(`/api/canjes?codigo=${encodeURIComponent(limpio)}`, {
+      cache: 'no-store',
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      return {
+        codigo: limpio,
+        vigente: false,
+        activo: false,
+        motivo: 'no_encontrado',
+      } as EstadoPasaporteApi;
     }
-
-    setCargando(true);
-    setError(null);
-    try {
-      const res = await fetch(
-        `/api/canjes?codigo=${encodeURIComponent(limpio)}`,
-        { cache: 'no-store' }
-      );
-      const data = await res.json().catch(() => null);
-
-      if (!res.ok) {
-        setEstadoApi({
-          codigo: limpio,
-          vigente: false,
-          activo: false,
-          motivo: 'no_encontrado',
-        });
-        setError(data?.error || 'No se encontró un pase vigente para este código.');
-        return;
-      }
-
-      const pase = (data?.pase ?? data) as EstadoPasaporteApi;
-      const planNormalizado = normalizarPlan(
-        pase?.plan_vigencia ?? pase?.plan ?? '15d'
-      );
-
-      setCodigoActivo(limpio);
-      setCodigoInput(limpio);
-      setPlanSeleccionado(planNormalizado);
-      try {
-        window.localStorage.setItem(STORAGE_CODE_KEY, limpio);
-      } catch {}
-
-      setEstadoApi({
-        codigo: normalizarCodigo(String(pase?.codigo || limpio)),
-        titular: pase?.titular ?? null,
-        plan: planNormalizado,
-        plan_vigencia: planNormalizado,
-        vence_en: pase?.vence_en ?? null,
-        dias_restantes: pase?.dias_restantes ?? null,
-        activo: pase?.activo,
-        vigente: pase?.vigente,
-        motivo: pase?.motivo ?? null,
-      });
-    } catch {
-      setError('Error de red al validar la vigencia del carnet.');
-    } finally {
-      setCargando(false);
-    }
+    const pase = (data?.pase ?? data) as EstadoPasaporteApi;
+    return {
+      ...pase,
+      codigo: normalizarCodigo(String(pase?.codigo || limpio)),
+    };
   }, []);
 
+  const cargarMiCarnet = useCallback(
+    async (codigoManual?: string) => {
+      setCargandoMio(true);
+      setError(null);
+      try {
+        let objetivo = normalizarCodigo(codigoManual || '');
+        if (!objetivo) {
+          try {
+            objetivo = normalizarCodigo(
+              window.localStorage.getItem(STORAGE_MI_CARNET_KEY) || ''
+            );
+          } catch {}
+        }
+
+        // Intento opcional de sesión propia si existiera endpoint
+        if (!objetivo) {
+          const sesRes = await fetch('/api/pasaporte/mi-carnet', {
+            cache: 'no-store',
+          }).catch(() => null);
+          if (sesRes && sesRes.ok) {
+            const sesData = await sesRes.json().catch(() => null);
+            if (sesData?.pase?.codigo) {
+              objetivo = normalizarCodigo(String(sesData.pase.codigo));
+              setMiCodigo(objetivo);
+              setMiCarnet(sesData.pase);
+              return;
+            }
+          }
+          setMiCarnet(null);
+          return;
+        }
+
+        setMiCodigo(objetivo);
+        const estado = await fetchEstadoCodigo(objetivo);
+        setMiCarnet(estado);
+        if (estado?.plan_vigencia || estado?.plan) {
+          setPlanSeleccionado(normalizarPlan(estado.plan_vigencia ?? estado.plan));
+        }
+      } catch {
+        setError('No se pudo verificar el estado de tu carnet.');
+      } finally {
+        setCargandoMio(false);
+      }
+    },
+    [fetchEstadoCodigo]
+  );
+
   useEffect(() => {
-    let guardado = '';
+    void cargarMiCarnet();
+  }, [cargarMiCarnet]);
+
+  const consultarOtroCodigo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const limpio = normalizarCodigo(codigoConsulta);
+    if (!limpio) return;
+    setConsultando(true);
+    setError(null);
     try {
-      guardado = window.localStorage.getItem(STORAGE_CODE_KEY)?.trim() || '';
-    } catch {}
-
-    if (guardado) {
-      setCodigoInput(guardado);
-      void consultarServidor(guardado);
-    } else {
-      setCargando(false);
+      const estado = await fetchEstadoCodigo(limpio);
+      setResultadoConsulta(estado);
+    } catch {
+      setError('Error al consultar el código.');
+    } finally {
+      setConsultando(false);
     }
-  }, [consultarServidor]);
+  };
 
-  const vigencia = useMemo(() => calcularEstadoLocal(estadoApi), [estadoApi]);
+  const vigenciaMia = useMemo(() => evaluarVigencia(miCarnet), [miCarnet]);
+  const vigenciaConsulta = useMemo(
+    () => evaluarVigencia(resultadoConsulta),
+    [resultadoConsulta]
+  );
 
   const montoPlan = planSeleccionado === '365d' ? 50 : 5;
   const diasPlan = planSeleccionado === '365d' ? 365 : 15;
@@ -217,20 +234,21 @@ export default function PasaportePage() {
     }
   };
 
-  const handleSolicitarRenovacion = async (e: React.FormEvent) => {
+  const handleSolicitarPago = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setAvisoPago(null);
 
-    const codigoBase = normalizarCodigo(
-      codigoInput || codigoActivo || `CC-${Date.now().toString().slice(-5)}`
-    );
     if (!voucherUrl) {
       setError(
-        `Adjunta la foto del voucher de S/. ${montoPlan.toFixed(2)} para enviar a conciliación.`
+        `Adjunta tu voucher de S/. ${montoPlan.toFixed(2)} para activar tu carnet.`
       );
       return;
     }
+
+    const codigoBase = normalizarCodigo(
+      miCodigo || `CC-${Date.now().toString().slice(-5)}`
+    );
 
     setEnviandoPago(true);
     try {
@@ -257,22 +275,27 @@ export default function PasaportePage() {
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        setError(data?.error || 'No se pudo registrar el pago.');
+        setError(data?.error || 'No se pudo enviar el voucher.');
         return;
       }
 
-      setCodigoActivo(codigoBase);
+      setMiCodigo(codigoBase);
       try {
-        window.localStorage.setItem(STORAGE_CODE_KEY, codigoBase);
+        window.localStorage.setItem(STORAGE_MI_CARNET_KEY, codigoBase);
       } catch {}
 
-      setAvisoPago(
-        `Voucher enviado para el pase ${codigoBase} (${
-          planSeleccionado === '365d' ? 'Plan Anual 365 días' : 'Plan 15 días · S/ 5'
-        }). Al aprobarse en Telegram se activará.`
-      );
+      setMiCarnet({
+        codigo: codigoBase,
+        titular: titular.trim() || null,
+        plan_vigencia: planSeleccionado,
+        vigente: false,
+        activo: false,
+        motivo: 'pendiente_conciliacion',
+      });
       setVoucherUrl('');
-      setMostrarRenovacion(false);
+      setAvisoPago(
+        `Voucher enviado para tu carnet ${codigoBase}. Seguirá sin QR activo hasta que se apruebe en Telegram.`
+      );
     } catch {
       setError('Error de red al enviar el comprobante.');
     } finally {
@@ -280,14 +303,12 @@ export default function PasaportePage() {
     }
   };
 
-  const qrUrl =
-    vigencia.vigente && estadoApi?.codigo
+  const miQrUrl =
+    vigenciaMia.vigente && miCarnet?.codigo
       ? `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(
-          estadoApi.codigo
+          miCarnet.codigo
         )}`
       : null;
-
-  const mostrarFormularioPago = !vigencia.vigente || mostrarRenovacion;
 
   return (
     <main className="min-h-screen bg-[#0b1318] px-4 py-8 pb-24 text-white">
@@ -295,9 +316,9 @@ export default function PasaportePage() {
         <header className="flex items-center justify-between gap-3">
           <div>
             <span className="inline-flex items-center rounded-full border border-teal-400/40 bg-teal-500/10 px-3 py-1 text-[11px] font-semibold text-teal-200">
-              Carnet Digital · Club Catacaos
+              Carnet Personal · Club Catacaos
             </span>
-            <h1 className="mt-2 text-2xl font-bold">Mi Pasaporte QR</h1>
+            <h1 className="mt-2 text-2xl font-bold">Mi Carnet QR</h1>
           </div>
           <Link
             href="/"
@@ -306,28 +327,6 @@ export default function PasaportePage() {
             Inicio
           </Link>
         </header>
-
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void consultarServidor(codigoInput);
-          }}
-          className="flex gap-2 rounded-2xl border border-slate-800 bg-[#111c23] p-3"
-        >
-          <input
-            value={codigoInput}
-            onChange={(e) => setCodigoInput(e.target.value.toUpperCase())}
-            placeholder="Código del pase (ej. CC-2026-8841)"
-            className="flex-1 rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm uppercase outline-none focus:border-teal-400"
-          />
-          <button
-            type="submit"
-            disabled={cargando}
-            className="rounded-xl bg-teal-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-teal-300 disabled:opacity-50"
-          >
-            {cargando ? 'Validando...' : 'Consultar'}
-          </button>
-        </form>
 
         {error && (
           <div className="rounded-xl border border-rose-500/40 bg-rose-950/70 px-4 py-3 text-xs text-rose-200">
@@ -341,70 +340,64 @@ export default function PasaportePage() {
           </div>
         )}
 
-        {vigencia.vigente && estadoApi?.codigo && qrUrl && (
+        {/* SECCIÓN 1: TU CARNET PROPIO (nunca se reemplaza al consultar otro QR) */}
+        {cargandoMio ? (
+          <section className="rounded-2xl border border-slate-800 bg-[#111c23] p-6 text-xs text-slate-400">
+            Verificando tu estado de vigencia...
+          </section>
+        ) : vigenciaMia.vigente && miCarnet?.codigo && miQrUrl ? (
           <section className="space-y-4 rounded-2xl border border-emerald-500/35 bg-[#111c23] p-6 text-center">
             <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
               <span className="rounded-full bg-emerald-500/15 px-3 py-1 font-semibold text-emerald-300">
-                Vigente
+                Tu carnet está vigente
               </span>
               <span className="rounded-full border border-slate-700 bg-[#0b1318] px-3 py-1 text-slate-300">
-                {vigencia.planLabel}
+                {vigenciaMia.planLabel}
               </span>
-              {vigencia.diasRestantes !== null && (
+              {vigenciaMia.diasRestantes !== null && (
                 <span className="rounded-full border border-teal-400/30 bg-teal-500/10 px-3 py-1 font-semibold text-teal-200">
-                  {vigencia.diasRestantes} día(s) restantes
+                  {vigenciaMia.diasRestantes} día(s) restantes
                 </span>
               )}
             </div>
 
             <div className="mx-auto inline-block rounded-2xl bg-white p-4">
               <img
-                src={qrUrl}
-                alt={`Código QR ${estadoApi.codigo}`}
+                src={miQrUrl}
+                alt={`Mi QR ${miCarnet.codigo}`}
                 className="h-52 w-52"
               />
             </div>
 
             <div>
               <p className="text-xl font-extrabold tracking-wider text-white">
-                {estadoApi.codigo}
+                {miCarnet.codigo}
               </p>
-              {estadoApi.titular && (
-                <p className="mt-1 text-xs text-slate-400">{estadoApi.titular}</p>
-              )}
-              {vigencia.venceEnLabel && (
+              {vigenciaMia.venceEnLabel && (
                 <p className="mt-1 text-xs text-slate-400">
                   Vence el{' '}
-                  <strong className="text-slate-200">{vigencia.venceEnLabel}</strong>
+                  <strong className="text-slate-200">
+                    {vigenciaMia.venceEnLabel}
+                  </strong>
                 </p>
               )}
             </div>
-
-            <button
-              type="button"
-              onClick={() => setMostrarRenovacion((prev) => !prev)}
-              className="rounded-xl border border-teal-400/40 bg-teal-500/10 px-4 py-2 text-xs font-semibold text-teal-200 hover:bg-teal-500/20"
-            >
-              {mostrarRenovacion ? 'Ocultar renovación' : 'Cambiar o renovar plan (15d / 365d)'}
-            </button>
           </section>
-        )}
-
-        {mostrarFormularioPago && (
+        ) : (
           <section className="space-y-4 rounded-2xl border border-amber-500/35 bg-[#111c23] p-6">
             <div className="space-y-1">
               <span className="inline-flex rounded-full bg-amber-500/15 px-3 py-1 text-[11px] font-semibold text-amber-300">
-                {vigencia.vencido
-                  ? 'Pase vencido · Renueva tu plan'
-                  : 'Activar o renovar carnet'}
+                {vigenciaMia.vencido
+                  ? 'Tu carnet está vencido'
+                  : miCarnet?.codigo
+                  ? 'Pendiente de pago / aprobación'
+                  : 'Aún no tienes carnet activo'}
               </span>
               <h2 className="pt-1 text-lg font-bold text-white">
-                Elige tu plan de vigencia
+                Activa o renueva tu carnet
               </h2>
               <p className="text-xs text-slate-300">
-                {vigencia.vencido
-                  ? 'El QR está oculto porque el plazo venció según el servidor. Envía tu voucher para reactivarlo.'
-                  : 'Selecciona el plan de 15 días o el plan anual de 365 días y adjunta tu comprobante.'}
+                Sin pago aprobado en servidor no se muestra ningún QR vigente.
               </p>
             </div>
 
@@ -415,7 +408,7 @@ export default function PasaportePage() {
                 className={`rounded-xl border p-3 text-left transition ${
                   planSeleccionado === '15d'
                     ? 'border-teal-400 bg-teal-500/15 text-white'
-                    : 'border-slate-700 bg-[#0b1318] text-slate-300 hover:border-slate-500'
+                    : 'border-slate-700 bg-[#0b1318] text-slate-300'
                 }`}
               >
                 <p className="text-xs font-bold">15 días</p>
@@ -428,7 +421,7 @@ export default function PasaportePage() {
                 className={`rounded-xl border p-3 text-left transition ${
                   planSeleccionado === '365d'
                     ? 'border-teal-400 bg-teal-500/15 text-white'
-                    : 'border-slate-700 bg-[#0b1318] text-slate-300 hover:border-slate-500'
+                    : 'border-slate-700 bg-[#0b1318] text-slate-300'
                 }`}
               >
                 <p className="text-xs font-bold">Anual (365 días)</p>
@@ -436,10 +429,12 @@ export default function PasaportePage() {
               </button>
             </div>
 
-            <form onSubmit={handleSolicitarRenovacion} className="space-y-3">
+            <form onSubmit={handleSolicitarPago} className="space-y-3">
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs text-slate-300">Titular</label>
+                  <label className="mb-1 block text-xs text-slate-300">
+                    Titular
+                  </label>
                   <input
                     value={titular}
                     onChange={(e) => setTitular(e.target.value)}
@@ -459,7 +454,9 @@ export default function PasaportePage() {
               </div>
 
               <div>
-                <label className="mb-1 block text-xs text-slate-300">WhatsApp</label>
+                <label className="mb-1 block text-xs text-slate-300">
+                  WhatsApp
+                </label>
                 <input
                   value={whatsapp}
                   onChange={(e) => setWhatsapp(e.target.value)}
@@ -498,12 +495,69 @@ export default function PasaportePage() {
                 {enviandoPago
                   ? 'ENVIANDO VOUCHER...'
                   : planSeleccionado === '365d'
-                  ? 'PAGAR / RENOVAR 365 DÍAS (S/. 50)'
-                  : 'PAGAR / RENOVAR 15 DÍAS (S/. 5)'}
+                  ? 'PAGAR PLAN ANUAL 365 DÍAS (S/. 50)'
+                  : 'PAGAR PLAN 15 DÍAS (S/. 5)'}
               </button>
             </form>
           </section>
         )}
+
+        {/* SECCIÓN 2: BUSCADOR DE VERIFICACIÓN (solo lectura, no altera tu carnet) */}
+        <section className="space-y-3 rounded-2xl border border-slate-800 bg-[#111c23] p-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-bold uppercase tracking-wide text-slate-300">
+              Verificar otro código (solo consulta)
+            </h2>
+            {miCodigo && (
+              <button
+                type="button"
+                onClick={() => void cargarMiCarnet(miCodigo)}
+                className="text-[11px] text-teal-300 hover:underline"
+              >
+                Refrescar mi carnet
+              </button>
+            )}
+          </div>
+
+          <form onSubmit={consultarOtroCodigo} className="flex gap-2">
+            <input
+              value={codigoConsulta}
+              onChange={(e) => setCodigoConsulta(e.target.value.toUpperCase())}
+              placeholder="Ej. CC-2026-8841"
+              className="flex-1 rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-xs uppercase outline-none focus:border-teal-400"
+            />
+            <button
+              type="submit"
+              disabled={consultando}
+              className="rounded-xl border border-slate-600 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:border-teal-400"
+            >
+              {consultando ? 'Buscando...' : 'Consultar'}
+            </button>
+          </form>
+
+          {resultadoConsulta && (
+            <div className="rounded-xl border border-slate-800 bg-[#0b1318] p-3 text-xs space-y-1">
+              <div className="flex items-center justify-between">
+                <strong className="text-white">{resultadoConsulta.codigo}</strong>
+                <span
+                  className={
+                    vigenciaConsulta.vigente
+                      ? 'text-emerald-300 font-semibold'
+                      : 'text-amber-300 font-semibold'
+                  }
+                >
+                  {vigenciaConsulta.vigente ? 'Vigente' : 'No vigente'}
+                </span>
+              </div>
+              <p className="text-slate-400">
+                {vigenciaConsulta.planLabel}
+                {vigenciaConsulta.diasRestantes !== null
+                  ? ` · ${vigenciaConsulta.diasRestantes} día(s) restantes`
+                  : ''}
+              </p>
+            </div>
+          )}
+        </section>
       </div>
     </main>
   );

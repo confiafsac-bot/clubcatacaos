@@ -62,7 +62,9 @@ function guardarReciente(item: ComercioReciente) {
 }
 
 function calcularVigencia(comercio: EstadoComercio | null) {
-  if (!comercio) return { activo: false, diasRestantes: null as number | null, vencido: false };
+  if (!comercio) {
+    return { activo: false, diasRestantes: null as number | null, vencido: false };
+  }
   const aprobado =
     Boolean(comercio.verificado) || comercio.estado_pago === 'activo';
   if (!aprobado) {
@@ -90,12 +92,14 @@ function calcularVigencia(comercio: EstadoComercio | null) {
 function ValidarContenido() {
   const searchParams = useSearchParams();
   const queryComercioId = searchParams.get('comercio_id')?.trim() || '';
+  const queryRef = searchParams.get('ref')?.trim() || '';
 
   const [verificandoEstado, setVerificandoEstado] = useState(true);
   const [comercioEstado, setComercioEstado] = useState<EstadoComercio | null>(null);
   const [recientes, setRecientes] = useState<ComercioReciente[]>([]);
   const [modoAfiliarNuevo, setModoAfiliarNuevo] = useState(false);
   const [idRapido, setIdRapido] = useState('');
+  const [referidoPor, setReferidoPor] = useState('');
 
   // Formulario corto de afiliación
   const [afilNombre, setAfilNombre] = useState('');
@@ -115,6 +119,7 @@ function ValidarContenido() {
   const [descuentoPct, setDescuentoPct] = useState('10');
   const [canjes, setCanjes] = useState<CanjeItem[]>([]);
   const [cargando, setCargando] = useState(false);
+  const [copiado, setCopiado] = useState(false);
   const [aviso, setAviso] = useState<{ tipo: 'ok' | 'err'; texto: string } | null>(
     null
   );
@@ -174,6 +179,11 @@ function ValidarContenido() {
   }, []);
 
   useEffect(() => {
+    if (queryRef) {
+      setReferidoPor(queryRef);
+      setModoAfiliarNuevo(true);
+    }
+
     const listaRecientes = leerRecientes();
     setRecientes(listaRecientes);
 
@@ -200,7 +210,7 @@ function ValidarContenido() {
     } else {
       void consultarComercio();
     }
-  }, [queryComercioId, consultarComercio]);
+  }, [queryComercioId, queryRef, consultarComercio]);
 
   const cargarHistorial = useCallback(async (id: string) => {
     if (!id) return;
@@ -274,6 +284,7 @@ function ValidarContenido() {
           rubro: afilRubro,
           whatsapp: afilWhatsapp.trim() || null,
           voucher_url: afilVoucherUrl,
+          referido_por: referidoPor.trim() || null,
           estado_pago: 'pendiente_validacion',
           verificado: false,
         }),
@@ -387,6 +398,27 @@ function ValidarContenido() {
     }
   };
 
+  const enlaceReferido =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/validar?ref=${encodeURIComponent(
+          comercioId || 'COMERCIO'
+        )}`
+      : `/validar?ref=${comercioId || 'COMERCIO'}`;
+
+  const copiarEnlaceReferido = async () => {
+    if (typeof window === 'undefined') return;
+    try {
+      await navigator.clipboard.writeText(enlaceReferido);
+      setCopiado(true);
+      setTimeout(() => setCopiado(false), 2000);
+    } catch {
+      setAviso({
+        tipo: 'err',
+        texto: 'No se pudo copiar automáticamente; cópialo desde el recuadro.',
+      });
+    }
+  };
+
   const montoNum = Math.max(0, Number(montoOriginal) || 0);
   const pctNum = Math.min(50, Math.max(0, Number(descuentoPct) || 0));
   const ahorroEstimado = (montoNum * pctNum) / 100;
@@ -495,6 +527,11 @@ function ValidarContenido() {
             <h2 className="text-sm font-bold text-white">
               Registrar un negocio nuevo
             </h2>
+            {referidoPor && (
+              <p className="rounded-lg border border-teal-500/30 bg-teal-500/10 px-3 py-2 text-[11px] text-teal-200">
+                Referido por: <strong>{referidoPor}</strong>
+              </p>
+            )}
 
             <div>
               <label className="mb-1 block text-xs text-slate-300">
@@ -831,12 +868,17 @@ function ValidarContenido() {
               Comparte el enlace de afiliación con tu código de comercio para
               registrar nuevos locales en Club Catacaos.
             </p>
-            <div className="rounded-xl border border-slate-700 bg-[#0b1318] p-3 text-xs text-teal-200 break-all">
-              {typeof window !== 'undefined'
-                ? `${window.location.origin}/validar?ref=${encodeURIComponent(
-                    comercioId || 'COMERCIO'
-                  )}`
-                : `/validar?ref=${comercioId || 'COMERCIO'}`}
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="flex-1 rounded-xl border border-slate-700 bg-[#0b1318] p-3 text-xs text-teal-200 break-all">
+                {enlaceReferido}
+              </div>
+              <button
+                type="button"
+                onClick={() => void copiarEnlaceReferido()}
+                className="rounded-xl bg-teal-400 px-4 py-3 text-xs font-bold text-slate-950 hover:bg-teal-300"
+              >
+                {copiado ? 'Copiado' : 'Copiar enlace'}
+              </button>
             </div>
           </section>
         )}
