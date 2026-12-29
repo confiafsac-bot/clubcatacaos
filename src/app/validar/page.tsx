@@ -41,6 +41,9 @@ type ComercioReciente = {
 
 const STORAGE_KEY = 'clubcatacaos_comercio_activo_id';
 const RECENT_KEY = 'clubcatacaos_comercios_recientes';
+const CELULAR_COBRO = '955537731';
+const TITULAR_COBRO = 'E. Nogrovejo';
+const METODO_COBRO = 'Plin / Yape a Otros Bancos - Banco Dale';
 
 function leerRecientes(): ComercioReciente[] {
   try {
@@ -89,6 +92,35 @@ function calcularVigencia(comercio: EstadoComercio | null) {
   };
 }
 
+function DatosPagoComercio({
+  copiado,
+  onCopiar,
+}: {
+  copiado: boolean;
+  onCopiar: () => void;
+}) {
+  return (
+    <div className="space-y-1.5 rounded-2xl border border-teal-500/30 bg-teal-950/25 p-4 text-xs">
+      <p className="font-bold text-teal-200">{METODO_COBRO}</p>
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-mono text-sm font-bold text-white">
+          {CELULAR_COBRO}
+        </span>
+        <button
+          type="button"
+          onClick={onCopiar}
+          className="rounded-lg border border-teal-400/40 bg-teal-500/15 px-3 py-1 text-[11px] font-semibold text-teal-200 hover:bg-teal-500/25"
+        >
+          {copiado ? 'Copiado' : 'Copiar número'}
+        </button>
+      </div>
+      <p className="text-slate-300">
+        Titular: <strong className="text-white">{TITULAR_COBRO}</strong>
+      </p>
+    </div>
+  );
+}
+
 function ValidarContenido() {
   const searchParams = useSearchParams();
   const queryComercioId = searchParams.get('comercio_id')?.trim() || '';
@@ -117,6 +149,7 @@ function ValidarContenido() {
   const [descuentoPct] = useState('10');
   const [canjes, setCanjes] = useState<CanjeItem[]>([]);
   const [copiado, setCopiado] = useState(false);
+  const [copiadoPago, setCopiadoPago] = useState(false);
   const [aviso, setAviso] = useState<{ tipo: 'ok' | 'err'; texto: string } | null>(
     null
   );
@@ -230,6 +263,19 @@ function ValidarContenido() {
       void cargarHistorial(comercioId);
     }
   }, [comercioId, estaActivo, cargarHistorial]);
+
+  const copiarNumeroCobro = async () => {
+    try {
+      await navigator.clipboard.writeText(CELULAR_COBRO);
+      setCopiadoPago(true);
+      setTimeout(() => setCopiadoPago(false), 2000);
+    } catch {
+      setAviso({
+        tipo: 'err',
+        texto: 'No se pudo copiar el número automáticamente.',
+      });
+    }
+  };
 
   const handleVoucherChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -515,6 +561,11 @@ function ValidarContenido() {
               </div>
             </div>
 
+            <DatosPagoComercio
+              copiado={copiadoPago}
+              onCopiar={() => void copiarNumeroCobro()}
+            />
+
             <div>
               <label className="mb-1 block text-xs text-slate-300">
                 Foto del voucher de pago *
@@ -564,6 +615,10 @@ function ValidarContenido() {
               ? 'El plan de este negocio ha vencido. Renueva su vigencia (15 días o 365 días) para reactivar el panel.'
               : 'Tu voucher ya fue enviado para validación. Apenas se apruebe en Telegram, al presionar Negocio entrarás directo a tu panel.'}
           </p>
+          <DatosPagoComercio
+            copiado={copiadoPago}
+            onCopiar={() => void copiarNumeroCobro()}
+          />
           <div className="flex flex-wrap gap-2 pt-2">
             <button
               type="button"
