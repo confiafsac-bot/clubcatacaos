@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { getServerSession } from '@/lib/auth';
+import { getSupabaseAdmin } from '@/lib/supabase-admin';
 
 const ALLOWED_FIELDS = [
   'nombre',
@@ -8,12 +9,14 @@ const ALLOWED_FIELDS = [
   'telefono',
   'whatsapp',
   'direccion',
+  'horario',
   'horarios',
   'instagram',
   'facebook',
   'tiktok',
   'logo_url',
   'banner_url',
+  'portada_url',
   'delivery',
   'estacionamiento',
   'acepta_yape',
@@ -30,18 +33,6 @@ const BOOLEAN_FIELDS = new Set([
   'acepta_tarjeta',
   'acepta_efectivo',
 ]);
-
-function getSupabaseAdmin() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const key = (
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-  )?.trim();
-  if (!url || !key) return null;
-  return createClient(url, key, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-}
 
 function sanitizarPayload(raw: Record<string, unknown>) {
   const payload: Record<string, unknown> = {};
@@ -68,6 +59,19 @@ function sanitizarPayload(raw: Record<string, unknown>) {
     }
   }
 
+  // Sincronización con columnas heredadas de comercios
+  if ('banner_url' in payload && !('portada_url' in payload)) {
+    payload.portada_url = payload.banner_url;
+  } else if ('portada_url' in payload && !('banner_url' in payload)) {
+    payload.banner_url = payload.portada_url;
+  }
+
+  if ('horarios' in payload && !('horario' in payload)) {
+    payload.horario = payload.horarios;
+  } else if ('horario' in payload && !('horarios' in payload)) {
+    payload.horarios = payload.horario;
+  }
+
   return payload;
 }
 
@@ -87,10 +91,32 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const id = new URL(req.url).searchParams.get('id')?.trim();
-  if (!id) {
+  const session = await getServerSession().catch(() => null);
+  const idParam = new URL(req.url).searchParams.get('id')?.trim();
+
+  if (idParam) {
+    const { data, error } = await supabase
+      .from('comercios')
+      .select('*')
+      .eq('id', idParam)
+      .maybeSingle();
+
+    if (error) {
+      return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    }
+    if (!data) {
+      return NextResponse.json(
+        { ok: false, error: 'Comercio no encontrado.' },
+        { status: 404 }
+      );
+    }
+
+    return NextResponse.json({ ok: true, comercio: data });
+  }
+
+  if (!session?.userId) {
     return NextResponse.json(
-      { ok: false, error: 'Falta el parámetro id del comercio.' },
+      { ok: false, error: 'Falta el parámetro id o una sesión activa.' },
       { status: 400 }
     );
   }
@@ -98,7 +124,9 @@ export async function GET(req: NextRequest) {
   const { data, error } = await supabase
     .from('comercios')
     .select('*')
-    .eq('id', id)
+    .eq('user_id', session.userId)
+    .order('creado_en', { ascending: false })
+    .limit(1)
     .maybeSingle();
 
   if (error) {
@@ -106,7 +134,7 @@ export async function GET(req: NextRequest) {
   }
   if (!data) {
     return NextResponse.json(
-      { ok: false, error: 'Comercio no encontrado.' },
+      { ok: false, error: 'No hay comercio vinculado a tu cuenta.' },
       { status: 404 }
     );
   }
@@ -123,6 +151,7 @@ export async function PATCH(req: NextRequest) {
     );
   }
 
+  const session = await getServerSession().catch(() => null);
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
   if (!body || typeof body !== 'object') {
     return NextResponse.json(
@@ -131,7 +160,18 @@ export async function PATCH(req: NextRequest) {
     );
   }
 
-  const id = String(body.id ?? body.comercio_id ?? '').trim();
+  let id = String(body.id ?? body.comercio_id ?? '').trim();
+  if (!id && session?.userId) {
+    const { data: propio } = await supabase
+      .from('comercios')
+      .select('id')
+      .eq('user_id', session.userId)
+      .order('creado_en', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    id = propio?.id ? String(propio.id) : '';
+  }
+
   if (!id) {
     return NextResponse.json(
       { ok: false, error: 'Falta el id del comercio para actualizar.' },

@@ -88,18 +88,15 @@ function evaluarVigencia(data: EstadoPasaporteApi | null) {
 }
 
 export default function PasaportePage() {
-  // Estado exclusivo de TU carnet (nunca se sobreescribe al consultar otro código)
   const [miCodigo, setMiCodigo] = useState('');
   const [miCarnet, setMiCarnet] = useState<EstadoPasaporteApi | null>(null);
   const [cargandoMio, setCargandoMio] = useState(true);
 
-  // Buscador de inspección puntual (solo lectura, no altera tu QR)
   const [codigoConsulta, setCodigoConsulta] = useState('');
   const [resultadoConsulta, setResultadoConsulta] =
     useState<EstadoPasaporteApi | null>(null);
   const [consultando, setConsultando] = useState(false);
 
-  // Pago / activación de TU carnet
   const [planSeleccionado, setPlanSeleccionado] = useState<PlanVigencia>('15d');
   const [titular, setTitular] = useState('');
   const [dni, setDni] = useState('');
@@ -146,7 +143,6 @@ export default function PasaportePage() {
           } catch {}
         }
 
-        // Intento opcional de sesión propia si existiera endpoint
         if (!objetivo) {
           const sesRes = await fetch('/api/pasaporte/mi-carnet', {
             cache: 'no-store',
@@ -257,8 +253,9 @@ export default function PasaportePage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           tipo: 'socio_pase',
+          referencia_id: codigoBase,
           codigo_ref: codigoBase,
-          monto: montoPlan,
+          monto: Number(montoPlan),
           plan: planSeleccionado,
           plan_vigencia: planSeleccionado,
           vigencia_dias: diasPlan,
@@ -340,7 +337,6 @@ export default function PasaportePage() {
           </div>
         )}
 
-        {/* SECCIÓN 1: TU CARNET PROPIO (nunca se reemplaza al consultar otro QR) */}
         {cargandoMio ? (
           <section className="rounded-2xl border border-slate-800 bg-[#111c23] p-6 text-xs text-slate-400">
             Verificando tu estado de vigencia...
@@ -502,7 +498,6 @@ export default function PasaportePage() {
           </section>
         )}
 
-        {/* SECCIÓN 2: BUSCADOR DE VERIFICACIÓN (solo lectura, no altera tu carnet) */}
         <section className="space-y-3 rounded-2xl border border-slate-800 bg-[#111c23] p-4">
           <div className="flex items-center justify-between">
             <h2 className="text-xs font-bold uppercase tracking-wide text-slate-300">
@@ -536,14 +531,14 @@ export default function PasaportePage() {
           </form>
 
           {resultadoConsulta && (
-            <div className="rounded-xl border border-slate-800 bg-[#0b1318] p-3 text-xs space-y-1">
+            <div className="space-y-1 rounded-xl border border-slate-800 bg-[#0b1318] p-3 text-xs">
               <div className="flex items-center justify-between">
                 <strong className="text-white">{resultadoConsulta.codigo}</strong>
                 <span
                   className={
                     vigenciaConsulta.vigente
-                      ? 'text-emerald-300 font-semibold'
-                      : 'text-amber-300 font-semibold'
+                      ? 'font-semibold text-emerald-300'
+                      : 'font-semibold text-amber-300'
                   }
                 >
                   {vigenciaConsulta.vigente ? 'Vigente' : 'No vigente'}
