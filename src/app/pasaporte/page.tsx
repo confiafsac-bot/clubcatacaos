@@ -23,20 +23,22 @@ function normalizarCodigo(raw: string): string {
   return raw.trim().toUpperCase().replace(/\s+/g, '-');
 }
 
-function calcularEstadoLocal(
-  data: EstadoPasaporteApi | null
-): {
+function normalizarPlan(raw: unknown): PlanVigencia {
+  const val = String(raw ?? '').toLowerCase();
+  return val === '365d' || val === 'anual' || val === '365' ? '365d' : '15d';
+}
+
+function calcularEstadoLocal(data: EstadoPasaporteApi | null): {
   vigente: boolean;
   vencido: boolean;
   diasRestantes: number | null;
   venceEnLabel: string | null;
+  plan: PlanVigencia;
   planLabel: string;
 } {
-  const rawPlan = String(data?.plan_vigencia ?? data?.plan ?? '15d').toLowerCase();
+  const plan = normalizarPlan(data?.plan_vigencia ?? data?.plan ?? '15d');
   const planLabel =
-    rawPlan === '365d' || rawPlan === 'anual'
-      ? 'Plan Anual (365 días)'
-      : 'Plan Pase (15 días · S/ 5)';
+    plan === '365d' ? 'Plan Anual (365 días)' : 'Plan Pase (15 días · S/ 5)';
 
   if (!data?.codigo) {
     return {
@@ -44,6 +46,7 @@ function calcularEstadoLocal(
       vencido: false,
       diasRestantes: null,
       venceEnLabel: null,
+      plan,
       planLabel,
     };
   }
@@ -58,7 +61,10 @@ function calcularEstadoLocal(
     const parsed = new Date(data.vence_en).getTime();
     if (Number.isFinite(parsed)) {
       venceMs = parsed;
-      diasRestantes = Math.max(0, Math.ceil((parsed - Date.now()) / (1000 * 60 * 60 * 24)));
+      diasRestantes = Math.max(
+        0,
+        Math.ceil((parsed - Date.now()) / (1000 * 60 * 60 * 24))
+      );
     }
   }
 
@@ -68,7 +74,9 @@ function calcularEstadoLocal(
   const expiradoPorDias = diasRestantes !== null ? diasRestantes <= 0 : false;
 
   const vigente = marcadoVigente && !expiradoPorFecha && !expiradoPorDias;
-  const vencido = !vigente && (expiradoPorFecha || expiradoPorDias || data.motivo === 'vencido');
+  const vencido =
+    !vigente &&
+    (expiradoPorFecha || expiradoPorDias || data.motivo === 'vencido');
 
   return {
     vigente,
@@ -81,6 +89,7 @@ function calcularEstadoLocal(
           year: 'numeric',
         })
       : null,
+    plan,
     planLabel,
   };
 }
@@ -92,7 +101,11 @@ export default function PasaportePage() {
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Datos para solicitar/renovar plan de 15 días (S/ 5)
+  // Selector de plan: 15 días (S/ 5.00) o Anual (365 días)
+  const [planSeleccionado, setPlanSeleccionado] = useState<PlanVigencia>('15d');
+  const [mostrarRenovacion, setMostrarRenovacion] = useState(false);
+
+  // Datos para solicitar/renovar pase
   const [titular, setTitular] = useState('');
   const [dni, setDni] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
@@ -130,8 +143,13 @@ export default function PasaportePage() {
       }
 
       const pase = (data?.pase ?? data) as EstadoPasaporteApi;
+      const planNormalizado = normalizarPlan(
+        pase?.plan_vigencia ?? pase?.plan ?? '15d'
+      );
+
       setCodigoActivo(limpio);
       setCodigoInput(limpio);
+      setPlanSeleccionado(planNormalizado);
       try {
         window.localStorage.setItem(STORAGE_CODE_KEY, limpio);
       } catch {}
@@ -139,8 +157,8 @@ export default function PasaportePage() {
       setEstadoApi({
         codigo: normalizarCodigo(String(pase?.codigo || limpio)),
         titular: pase?.titular ?? null,
-        plan: pase?.plan ?? pase?.plan_vigencia ?? '15d',
-        plan_vigencia: pase?.plan_vigencia ?? pase?.plan ?? '15d',
+        plan: planNormalizado,
+        plan_vigencia: planNormalizado,
         vence_en: pase?.vence_en ?? null,
         dias_restantes: pase?.dias_restantes ?? null,
         activo: pase?.activo,
@@ -169,6 +187,9 @@ export default function PasaportePage() {
   }, [consultarServidor]);
 
   const vigencia = useMemo(() => calcularEstadoLocal(estadoApi), [estadoApi]);
+
+  const montoPlan = planSeleccionado === '365d' ? 50 : 5;
+  const diasPlan = planSeleccionado === '365d' ? 365 : 15;
 
   const handleVoucherChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -201,9 +222,13 @@ export default function PasaportePage() {
     setError(null);
     setAvisoPago(null);
 
-    const codigoBase = normalizarCodigo(codigoInput || codigoActivo || `CC-${Date.now().toString().slice(-5)}`);
+    const codigoBase = normalizarCodigo(
+      codigoInput || codigoActivo || `CC-${Date.now().toString().slice(-5)}`
+    );
     if (!voucherUrl) {
-      setError('Adjunta la foto del voucher de S/ 5 para enviar a conciliación.');
+      setError(
+        `Adjunta la foto del voucher de S/. ${montoPlan.toFixed(2)} para enviar a conciliación.`
+      );
       return;
     }
 
@@ -215,22 +240,24 @@ export default function PasaportePage() {
         body: JSON.stringify({
           tipo: 'socio_pase',
           codigo_ref: codigoBase,
-          monto: 5,
-          plan: '15d',
-          vigencia_dias: 15,
+          monto: montoPlan,
+          plan: planSeleccionado,
+          plan_vigencia: planSeleccionado,
+          vigencia_dias: diasPlan,
           voucher_url: voucherUrl,
           observaciones: {
             nombre: titular.trim() || null,
             dni: dni.trim() || null,
             whatsapp: whatsapp.trim() || null,
-            plan: '15d',
-            vigencia_dias: 15,
+            plan: planSeleccionado,
+            plan_vigencia: planSeleccionado,
+            vigencia_dias: diasPlan,
           },
         }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        setError(data?.error || 'No se pudo registrar el pago de S/ 5.');
+        setError(data?.error || 'No se pudo registrar el pago.');
         return;
       }
 
@@ -240,9 +267,12 @@ export default function PasaportePage() {
       } catch {}
 
       setAvisoPago(
-        `Voucher enviado para el pase ${codigoBase}. Al aprobarse en Telegram, se activará por 15 días.`
+        `Voucher enviado para el pase ${codigoBase} (${
+          planSeleccionado === '365d' ? 'Plan Anual 365 días' : 'Plan 15 días · S/ 5'
+        }). Al aprobarse en Telegram se activará.`
       );
       setVoucherUrl('');
+      setMostrarRenovacion(false);
     } catch {
       setError('Error de red al enviar el comprobante.');
     } finally {
@@ -256,6 +286,8 @@ export default function PasaportePage() {
           estadoApi.codigo
         )}`
       : null;
+
+  const mostrarFormularioPago = !vigencia.vigente || mostrarRenovacion;
 
   return (
     <main className="min-h-screen bg-[#0b1318] px-4 py-8 pb-24 text-white">
@@ -275,7 +307,6 @@ export default function PasaportePage() {
           </Link>
         </header>
 
-        {/* Consulta de código contra servidor */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -286,7 +317,7 @@ export default function PasaportePage() {
           <input
             value={codigoInput}
             onChange={(e) => setCodigoInput(e.target.value.toUpperCase())}
-            placeholder="Código del pase (ej. CC-94821)"
+            placeholder="Código del pase (ej. CC-2026-8841)"
             className="flex-1 rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm uppercase outline-none focus:border-teal-400"
           />
           <button
@@ -310,8 +341,7 @@ export default function PasaportePage() {
           </div>
         )}
 
-        {/* QR visible SOLO cuando el servidor confirma vigencia activa */}
-        {vigencia.vigente && estadoApi?.codigo && qrUrl ? (
+        {vigencia.vigente && estadoApi?.codigo && qrUrl && (
           <section className="space-y-4 rounded-2xl border border-emerald-500/35 bg-[#111c23] p-6 text-center">
             <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
               <span className="rounded-full bg-emerald-500/15 px-3 py-1 font-semibold text-emerald-300">
@@ -344,26 +374,66 @@ export default function PasaportePage() {
               )}
               {vigencia.venceEnLabel && (
                 <p className="mt-1 text-xs text-slate-400">
-                  Vence el <strong className="text-slate-200">{vigencia.venceEnLabel}</strong>
+                  Vence el{' '}
+                  <strong className="text-slate-200">{vigencia.venceEnLabel}</strong>
                 </p>
               )}
             </div>
+
+            <button
+              type="button"
+              onClick={() => setMostrarRenovacion((prev) => !prev)}
+              className="rounded-xl border border-teal-400/40 bg-teal-500/10 px-4 py-2 text-xs font-semibold text-teal-200 hover:bg-teal-500/20"
+            >
+              {mostrarRenovacion ? 'Ocultar renovación' : 'Cambiar o renovar plan (15d / 365d)'}
+            </button>
           </section>
-        ) : (
-          /* Corte automático: QR oculto y bloque de pago / renovación de 15 días (S/ 5) */
+        )}
+
+        {mostrarFormularioPago && (
           <section className="space-y-4 rounded-2xl border border-amber-500/35 bg-[#111c23] p-6">
             <div className="space-y-1">
               <span className="inline-flex rounded-full bg-amber-500/15 px-3 py-1 text-[11px] font-semibold text-amber-300">
-                {vigencia.vencido ? 'Pase vencido · 15 días cumplidos' : 'Activar o renovar carnet'}
+                {vigencia.vencido
+                  ? 'Pase vencido · Renueva tu plan'
+                  : 'Activar o renovar carnet'}
               </span>
               <h2 className="pt-1 text-lg font-bold text-white">
-                Plan Pase 15 días — S/. 5.00
+                Elige tu plan de vigencia
               </h2>
               <p className="text-xs text-slate-300">
                 {vigencia.vencido
-                  ? 'El QR está oculto porque el plazo de 15 días venció según el servidor. Envía tu voucher de S/ 5 para reactivarlo.'
-                  : 'Ingresa tu código para verificar vigencia o envía tu voucher de S/ 5 para activar un pase por 15 días.'}
+                  ? 'El QR está oculto porque el plazo venció según el servidor. Envía tu voucher para reactivarlo.'
+                  : 'Selecciona el plan de 15 días o el plan anual de 365 días y adjunta tu comprobante.'}
               </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setPlanSeleccionado('15d')}
+                className={`rounded-xl border p-3 text-left transition ${
+                  planSeleccionado === '15d'
+                    ? 'border-teal-400 bg-teal-500/15 text-white'
+                    : 'border-slate-700 bg-[#0b1318] text-slate-300 hover:border-slate-500'
+                }`}
+              >
+                <p className="text-xs font-bold">15 días</p>
+                <p className="mt-0.5 text-[11px] text-teal-300">S/. 5.00</p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPlanSeleccionado('365d')}
+                className={`rounded-xl border p-3 text-left transition ${
+                  planSeleccionado === '365d'
+                    ? 'border-teal-400 bg-teal-500/15 text-white'
+                    : 'border-slate-700 bg-[#0b1318] text-slate-300 hover:border-slate-500'
+                }`}
+              >
+                <p className="text-xs font-bold">Anual (365 días)</p>
+                <p className="mt-0.5 text-[11px] text-teal-300">S/. 50.00</p>
+              </button>
             </div>
 
             <form onSubmit={handleSolicitarRenovacion} className="space-y-3">
@@ -400,7 +470,7 @@ export default function PasaportePage() {
 
               <div>
                 <label className="mb-1 block text-xs text-slate-300">
-                  Voucher de pago (S/. 5.00) *
+                  Voucher de pago (S/. {montoPlan.toFixed(2)}) *
                 </label>
                 <input
                   type="file"
@@ -409,7 +479,9 @@ export default function PasaportePage() {
                   className="w-full text-xs text-slate-300"
                 />
                 {subiendoVoucher && (
-                  <p className="mt-1 text-[11px] text-slate-400">Subiendo voucher...</p>
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    Subiendo voucher...
+                  </p>
                 )}
                 {voucherUrl && (
                   <p className="mt-1 truncate text-[11px] text-teal-300">
@@ -423,7 +495,11 @@ export default function PasaportePage() {
                 disabled={enviandoPago || subiendoVoucher}
                 className="w-full rounded-xl bg-teal-400 py-3 text-sm font-bold text-slate-950 hover:bg-teal-300 disabled:opacity-50"
               >
-                {enviandoPago ? 'ENVIANDO VOUCHER...' : 'PAGAR / RENOVAR 15 DÍAS (S/. 5)'}
+                {enviandoPago
+                  ? 'ENVIANDO VOUCHER...'
+                  : planSeleccionado === '365d'
+                  ? 'PAGAR / RENOVAR 365 DÍAS (S/. 50)'
+                  : 'PAGAR / RENOVAR 15 DÍAS (S/. 5)'}
               </button>
             </form>
           </section>

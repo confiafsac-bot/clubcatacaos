@@ -56,16 +56,18 @@ function leerRecientes(): ComercioReciente[] {
 function guardarReciente(item: ComercioReciente) {
   try {
     const actual = leerRecientes().filter((x) => x.id !== item.id);
-    const siguiente = [item, ...actual].slice(0, 6);
+    const siguiente = [item, ...actual].slice(0, 8);
     window.localStorage.setItem(RECENT_KEY, JSON.stringify(siguiente));
   } catch {}
 }
 
 function calcularVigencia(comercio: EstadoComercio | null) {
-  if (!comercio) return { activo: false, diasRestantes: 0, vencido: false };
+  if (!comercio) return { activo: false, diasRestantes: null as number | null, vencido: false };
   const aprobado =
     Boolean(comercio.verificado) || comercio.estado_pago === 'activo';
-  if (!aprobado) return { activo: false, diasRestantes: 0, vencido: false };
+  if (!aprobado) {
+    return { activo: false, diasRestantes: null as number | null, vencido: false };
+  }
 
   if (!comercio.vence_en) {
     return { activo: true, diasRestantes: null as number | null, vencido: false };
@@ -93,8 +95,9 @@ function ValidarContenido() {
   const [comercioEstado, setComercioEstado] = useState<EstadoComercio | null>(null);
   const [recientes, setRecientes] = useState<ComercioReciente[]>([]);
   const [modoAfiliarNuevo, setModoAfiliarNuevo] = useState(false);
+  const [idRapido, setIdRapido] = useState('');
 
-  // Estados del formulario corto de afiliación
+  // Formulario corto de afiliación
   const [afilNombre, setAfilNombre] = useState('');
   const [afilRubro, setAfilRubro] = useState('picanteria');
   const [afilWhatsapp, setAfilWhatsapp] = useState('');
@@ -103,7 +106,7 @@ function ValidarContenido() {
   const [enviandoAfiliacion, setEnviandoAfiliacion] = useState(false);
   const [afilError, setAfilError] = useState<string | null>(null);
 
-  // Estados del panel intranet
+  // Panel intranet
   const [tab, setTab] = useState<Tab>('validar');
   const [comercioId, setComercioId] = useState('');
   const [codigoPase, setCodigoPase] = useState('');
@@ -122,25 +125,47 @@ function ValidarContenido() {
       const url = idManual
         ? `/api/comercios/mi-cuenta?id=${encodeURIComponent(idManual)}`
         : '/api/comercios/mi-cuenta';
-      const res = await fetch(url);
-      if (!res.ok) {
-        setComercioEstado(null);
-        return;
-      }
-      const data = await res.json();
-      if (data?.comercio?.id) {
+      const res = await fetch(url, { cache: 'no-store' });
+      const data = await res.json().catch(() => null);
+
+      if (res.ok && data?.comercio?.id) {
         const com = data.comercio as EstadoComercio;
         setComercioEstado(com);
         setComercioId(com.id);
+        setIdRapido(com.id);
         setModoAfiliarNuevo(false);
         try {
           window.localStorage.setItem(STORAGE_KEY, com.id);
         } catch {}
         guardarReciente({ id: com.id, nombre: com.nombre || com.id });
         setRecientes(leerRecientes());
-      } else {
-        setComercioEstado(null);
+        return;
       }
+
+      // Fallback: si había un ID guardado, intentar leerlo desde /api/comercios
+      const fallbackId = (idManual || '').trim();
+      if (fallbackId) {
+        const resCom = await fetch(
+          `/api/comercios?id=${encodeURIComponent(fallbackId)}`,
+          { cache: 'no-store' }
+        );
+        const dataCom = await resCom.json().catch(() => null);
+        const found =
+          dataCom?.comercio ||
+          (Array.isArray(dataCom?.comercios) ? dataCom.comercios[0] : null);
+        if (found?.id) {
+          const com = found as EstadoComercio;
+          setComercioEstado(com);
+          setComercioId(com.id);
+          setIdRapido(com.id);
+          setModoAfiliarNuevo(false);
+          guardarReciente({ id: com.id, nombre: com.nombre || com.id });
+          setRecientes(leerRecientes());
+          return;
+        }
+      }
+
+      setComercioEstado(null);
     } catch {
       setComercioEstado(null);
     } finally {
@@ -149,9 +174,12 @@ function ValidarContenido() {
   }, []);
 
   useEffect(() => {
-    setRecientes(leerRecientes());
+    const listaRecientes = leerRecientes();
+    setRecientes(listaRecientes);
+
     if (queryComercioId) {
       setComercioId(queryComercioId);
+      setIdRapido(queryComercioId);
       try {
         window.localStorage.setItem(STORAGE_KEY, queryComercioId);
       } catch {}
@@ -163,9 +191,12 @@ function ValidarContenido() {
     try {
       guardado = window.localStorage.getItem(STORAGE_KEY)?.trim() || '';
     } catch {}
-    if (guardado) {
-      setComercioId(guardado);
-      void consultarComercio(guardado);
+
+    const candidato = guardado || listaRecientes[0]?.id || '';
+    if (candidato) {
+      setComercioId(candidato);
+      setIdRapido(candidato);
+      void consultarComercio(candidato);
     } else {
       void consultarComercio();
     }
@@ -175,7 +206,8 @@ function ValidarContenido() {
     if (!id) return;
     try {
       const res = await fetch(
-        `/api/canjes?comercio_id=${encodeURIComponent(id)}`
+        `/api/canjes?comercio_id=${encodeURIComponent(id)}`,
+        { cache: 'no-store' }
       );
       const data = await res.json();
       if (res.ok && Array.isArray(data.canjes)) {
@@ -255,6 +287,7 @@ function ValidarContenido() {
       const nuevo = data.comercio as EstadoComercio;
       setComercioEstado(nuevo);
       setComercioId(nuevo.id);
+      setIdRapido(nuevo.id);
       setModoAfiliarNuevo(false);
       try {
         window.localStorage.setItem(STORAGE_KEY, String(nuevo.id));
@@ -290,7 +323,8 @@ function ValidarContenido() {
 
     try {
       const res = await fetch(
-        `/api/canjes?codigo=${encodeURIComponent(objetivo)}`
+        `/api/canjes?codigo=${encodeURIComponent(objetivo)}`,
+        { cache: 'no-store' }
       );
       const data = await res.json();
       if (!res.ok) {
@@ -376,7 +410,7 @@ function ValidarContenido() {
     );
   }
 
-  // PASO 1: Primera vez o afiliando otro negocio (manteniendo acceso a recientes)
+  // PASO 1: Afiliación o recuperación rápida de negocio
   if (!comercioEstado || modoAfiliarNuevo) {
     return (
       <main className="min-h-screen bg-[#0b1318] px-4 py-8 pb-24 text-white">
@@ -384,11 +418,15 @@ function ValidarContenido() {
           <div className="flex items-start justify-between gap-3">
             <div>
               <span className="inline-flex items-center gap-2 rounded-full border border-teal-400/40 bg-teal-500/10 px-3 py-1 text-[11px] font-semibold text-teal-200">
-                Afiliación de Negocio
+                Negocio · Acceso y Afiliación
               </span>
-              <h1 className="mt-2 text-2xl font-bold">Suma tu negocio al directorio</h1>
+              <h1 className="mt-2 text-2xl font-bold">
+                {recientes.length > 0
+                  ? 'Abre tu panel o afilia otro negocio'
+                  : 'Suma tu negocio al directorio'}
+              </h1>
               <p className="mt-1 text-xs text-slate-400">
-                Envía tus datos básicos y el voucher. Luego de aprobarlo en Telegram, entrarás directo a tu panel.
+                Si ya tienes un negocio registrado, selecciónalo arriba o pega su ID para volver directo al panel.
               </p>
             </div>
             {comercioEstado && (
@@ -402,25 +440,47 @@ function ValidarContenido() {
             )}
           </div>
 
-          {recientes.length > 0 && (
-            <div className="space-y-2 rounded-2xl border border-slate-800 bg-[#111c23] p-4">
-              <p className="text-xs font-semibold text-slate-300">
-                Mis negocios recientes (toca para abrir)
-              </p>
+          <div className="space-y-3 rounded-2xl border border-teal-500/25 bg-[#111c23] p-4">
+            <p className="text-xs font-semibold text-teal-200">
+              Entrar a un negocio existente
+            </p>
+            {recientes.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {recientes.map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => seleccionarNegocioReciente(item.id)}
-                    className="rounded-xl border border-teal-400/30 bg-teal-500/10 px-3 py-1.5 text-xs font-medium text-teal-200 hover:bg-teal-500/20"
+                    className="rounded-xl border border-teal-400/35 bg-teal-500/10 px-3 py-1.5 text-xs font-medium text-teal-200 hover:bg-teal-500/20"
                   >
                     {item.nombre}
                   </button>
                 ))}
               </div>
-            </div>
-          )}
+            )}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (idRapido.trim()) {
+                  seleccionarNegocioReciente(idRapido.trim());
+                }
+              }}
+              className="flex gap-2"
+            >
+              <input
+                value={idRapido}
+                onChange={(e) => setIdRapido(e.target.value)}
+                placeholder="Pega el UUID de tu comercio..."
+                className="flex-1 rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-xs text-white outline-none focus:border-teal-400"
+              />
+              <button
+                type="submit"
+                className="rounded-xl bg-teal-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-teal-300"
+              >
+                Abrir panel
+              </button>
+            </form>
+          </div>
 
           {afilError && (
             <div className="rounded-xl border border-rose-500/40 bg-rose-950/70 px-4 py-3 text-xs text-rose-200">
@@ -432,6 +492,10 @@ function ValidarContenido() {
             onSubmit={handleAfiliarSubmit}
             className="space-y-4 rounded-2xl border border-slate-800 bg-[#111c23] p-5"
           >
+            <h2 className="text-sm font-bold text-white">
+              Registrar un negocio nuevo
+            </h2>
+
             <div>
               <label className="mb-1 block text-xs text-slate-300">
                 Nombre del negocio *
@@ -496,7 +560,9 @@ function ValidarContenido() {
               disabled={enviandoAfiliacion || subiendoVoucher}
               className="w-full rounded-xl bg-teal-400 py-3 text-sm font-bold text-slate-950 hover:bg-teal-300 disabled:opacity-50"
             >
-              {enviandoAfiliacion ? 'ENVIANDO...' : 'ENVIAR VOUCHER Y SOLICITAR ALTA'}
+              {enviandoAfiliacion
+                ? 'ENVIANDO...'
+                : 'ENVIAR VOUCHER Y SOLICITAR ALTA'}
             </button>
           </form>
         </div>
@@ -504,7 +570,7 @@ function ValidarContenido() {
     );
   }
 
-  // PASO 2: Solicitud pendiente o vigencia vencida (15 días / 365 días)
+  // PASO 2: Solicitud pendiente o vigencia vencida
   if (!estaActivo) {
     return (
       <main className="min-h-screen bg-[#0b1318] px-4 py-8 pb-24 text-white">
@@ -539,7 +605,7 @@ function ValidarContenido() {
     );
   }
 
-  // PASO 3: Negocio activado -> Panel Intranet directo
+  // PASO 3: Panel Intranet directo
   return (
     <main className="min-h-screen bg-[#0b1318] px-4 py-7 pb-24 text-white">
       <div className="mx-auto max-w-2xl space-y-5">
