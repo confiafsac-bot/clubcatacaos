@@ -25,9 +25,14 @@ async function notificarTelegram(params: {
   userId?: string | null;
 }): Promise<{ enviado: boolean; motivo?: string }> {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
-  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
+  const chatId = (
+    process.env.TELEGRAM_ADMIN_CHAT_ID ||
+    process.env.TELEGRAM_CHAT_ID ||
+    ''
+  ).trim();
+
   if (!token || !chatId) {
-    return { enviado: false, motivo: 'Falta TELEGRAM_BOT_TOKEN o TELEGRAM_CHAT_ID' };
+    return { enviado: false, motivo: 'Falta TELEGRAM_BOT_TOKEN o TELEGRAM_ADMIN_CHAT_ID' };
   }
 
   const caption = [
@@ -48,8 +53,8 @@ async function notificarTelegram(params: {
   const replyMarkup = {
     inline_keyboard: [
       [
-        { text: '✅ Aprobar', callback_data: `aprobar_pago:${params.pagoId}` },
-        { text: '❌ Rechazar', callback_data: `rechazar_pago:${params.pagoId}` },
+        { text: '✅ Aprobar', callback_data: `pago:aprobar:${params.pagoId}` },
+        { text: '❌ Rechazar', callback_data: `pago:rechazar:${params.pagoId}` },
       ],
     ],
   };
@@ -94,18 +99,57 @@ async function notificarTelegram(params: {
   }
 }
 
+async function leerPayload(req: NextRequest): Promise<{
+  data: Record<string, unknown> | null;
+  voucherFile: File | null;
+}> {
+  const contentType = req.headers.get('content-type') || '';
+  if (contentType.includes('multipart/form-data')) {
+    const fd = await req.formData().catch(() => null);
+    if (!fd) return { data: null, voucherFile: null };
+
+    const obj: Record<string, unknown> = {};
+    let voucherFile: File | null = null;
+
+    for (const [key, val] of fd.entries()) {
+      if (key === 'voucher' && val instanceof File && val.size > 0) {
+        voucherFile = val;
+      } else if (typeof val === 'string') {
+        obj[key] = val;
+      }
+    }
+
+    obj.observaciones = {
+      nombre: obj.nombre || null,
+      whatsapp: obj.whatsapp || null,
+      dni: obj.dni || null,
+      medio_pago: obj.medio_pago || null,
+      celular_cobro: obj.celular_cobro || null,
+      titular_cobro: obj.titular_cobro || null,
+      plan: obj.plan || null,
+    };
+
+    return { data: obj, voucherFile };
+  }
+
+  const json = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  return { data: json, voucherFile: null };
+}
+
 export async function POST(req: NextRequest) {
   const supabase = getSupabaseAdmin();
   if (!supabase) {
     return NextResponse.json({ ok: false, error: 'Supabase no configurado.' }, { status: 500 });
   }
 
-  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  const { data: body, voucherFile } = await leerPayload(req);
   if (!body || typeof body !== 'object') {
-    return NextResponse.json({ ok: false, error: 'JSON inválido.' }, { status: 400 });
+    return NextResponse.json({ ok: false, error: 'Payload inválido.' }, { status: 400 });
   }
 
-  const referenciaId = String(body.referencia_id ?? body.codigo_ref ?? body.codigo ?? '').trim();
+  const referenciaId = String(body.referencia_id ?? body.codigo_ref ?? body.codigo ?? '')
+    .trim()
+    .toUpperCase();
   const monto = Number(body.monto);
   if (!referenciaId || !Number.isFinite(monto) || monto <= 0) {
     return NextResponse.json(
@@ -118,9 +162,28 @@ export async function POST(req: NextRequest) {
   const tipoRaw = String(body.tipo ?? 'socio_pase').trim();
   const tipo = TIPOS_VALIDOS.has(tipoRaw) ? tipoRaw : 'socio_pase';
   const planRaw = String(body.plan_vigencia ?? body.plan ?? '15d').toLowerCase();
-  const planVigencia = planRaw === '365d' || planRaw === 'anual' || planRaw === '365' ? '365d' : '15d';
-  const vigenciaDias = Number(body.vigencia_dias) === 365 || planVigencia === '365d' ? 365 : 15;
-  const voucherUrl = String(body.voucher_url ?? '').trim() || null;
+  const planVigencia =
+    planRaw === '365d' || planRaw === 'anual' || planRaw === 'anual_50' || planRaw === '365'
+      ? '365d'
+      : '15d';
+  const vigenciaDias =
+    Number(body.vigencia_dias) === 365 || planVigencia === '365d' ? 365 : 15;
+
+  let voucherUrl = String(body.voucher_url ?? '').trim() || null;
+
+  if (voucherFile) {
+    const ext = (voucherFile.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const path = `${tipo}/${referenciaId}-${Date.now()}.${ext || 'jpg'}`;
+    const bytes = new Uint8Array(await voucherFile.arrayBuffer());
+    const up = await supabase.storage.from('vouchers').upload(path, bytes, {
+      contentType: voucherFile.type || 'image/jpeg',
+      upsert: true,
+    });
+    if (!up.error) {
+      const pub = supabase.storage.from('vouchers').getPublicUrl(path);
+      voucherUrl = pub.data?.publicUrl || null;
+    }
+  }
 
   const obs =
     body.observaciones && typeof body.observaciones === 'object'
@@ -194,6 +257,9 @@ export async function POST(req: NextRequest) {
   return NextResponse.json(
     {
       ok: true,
+      codigo_ref: referenciaId,
+      telegram_enviado: telegram.enviado,
+      telegram_error: telegram.motivo ?? null,
       pago: pagoCreado ?? {
         id: pagoId,
         referencia_id: referenciaId,

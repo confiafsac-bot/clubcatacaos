@@ -1,12 +1,10 @@
-﻿import { NextRequest, NextResponse } from 'next/server';
+﻿import crypto from 'node:crypto';
+import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
 function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const key = (
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-  )?.trim();
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
   if (!url || !key) return null;
   return createClient(url, key, {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -24,19 +22,23 @@ async function telegramPost(method: string, payload: Record<string, unknown>) {
   return res.json().catch(() => null);
 }
 
+function timingSafeEqualStr(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 function normalizarCodigo(raw: string): string {
   return raw.trim().toUpperCase().replace(/\s+/g, '-');
 }
 
-function extraerObservaciones(raw: unknown): {
-  dni?: string | null;
-  comercio_id?: string | null;
-} {
+function extraerObservaciones(raw: unknown): Record<string, unknown> {
   if (!raw) return {};
-  if (typeof raw === 'object') return raw as { dni?: string | null; comercio_id?: string | null };
+  if (typeof raw === 'object') return raw as Record<string, unknown>;
   if (typeof raw === 'string') {
     try {
-      return JSON.parse(raw);
+      return JSON.parse(raw) as Record<string, unknown>;
     } catch {
       return {};
     }
@@ -47,15 +49,18 @@ function extraerObservaciones(raw: unknown): {
 export async function POST(req: NextRequest) {
   const webhookSecret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
   if (webhookSecret) {
-    const headerSecret = req.headers.get('x-telegram-bot-api-secret-token')?.trim();
-    if (headerSecret !== webhookSecret) {
+    const headerSecret = req.headers.get('x-telegram-bot-api-secret-token')?.trim() ?? '';
+    if (!headerSecret || !timingSafeEqualStr(headerSecret, webhookSecret)) {
       return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
     }
   }
 
   const supabase = getSupabaseAdmin();
   if (!supabase) {
-    return NextResponse.json({ ok: false, error: 'Supabase no configurado.' }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: 'SUPABASE_SERVICE_ROLE_KEY no configurado.' },
+      { status: 500 }
+    );
   }
 
   const update = await req.json().catch(() => null);
@@ -68,7 +73,20 @@ export async function POST(req: NextRequest) {
   const messageId = callback.message?.message_id;
   const textoOriginal = String(callback.message?.text ?? callback.message?.caption ?? '');
 
-  // Formato 1: activación directa de negocio/comercio (incluye com_ok / com_no / com_rechazar)
+  const allowedChatId = (
+    process.env.TELEGRAM_ADMIN_CHAT_ID ||
+    process.env.TELEGRAM_CHAT_ID ||
+    ''
+  ).trim();
+  if (allowedChatId && String(chatId ?? '') !== allowedChatId) {
+    await telegramPost('answerCallbackQuery', {
+      callback_query_id: callbackId,
+      text: 'Chat no autorizado.',
+      show_alert: true,
+    });
+    return NextResponse.json({ ok: true });
+  }
+
   const negocioMatch = data.match(
     /^(?:(?:negocio|comercio):(aprobar|activar|rechazar)|com_(ok|no|rechazar)):\s*(.+)$/i
   );
@@ -85,23 +103,15 @@ export async function POST(req: NextRequest) {
       })
       .eq('id', comercioId);
 
-    if (error) {
-      await telegramPost('answerCallbackQuery', {
-        callback_query_id: callbackId,
-        text: `Error: ${error.message}`,
-        show_alert: true,
-      });
-      return NextResponse.json({ ok: true });
-    }
-
     await telegramPost('answerCallbackQuery', {
       callback_query_id: callbackId,
-      text: aprobar ? 'Negocio activado.' : 'Negocio rechazado.',
+      text: error ? `Error: ${error.message}` : aprobar ? 'Negocio activado.' : 'Negocio rechazado.',
+      show_alert: Boolean(error),
     });
 
-    if (chatId && messageId) {
+    if (chatId && messageId && !error) {
       const extra = aprobar
-        ? `\n\n✅ Negocio dado de alta: ${comercioId} (verificado = true, estado_pago = activo)`
+        ? `\n\n✅ Negocio dado de alta: ${comercioId}`
         : `\n\n❌ Negocio rechazado: ${comercioId}`;
       await telegramPost('editMessageText', {
         chat_id: chatId,
@@ -113,7 +123,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true });
   }
 
-  // Formato 2: conciliación en pagos_conciliacion
   const pagoMatch = data.match(/^pago:(aprobar|rechazar):\s*(.+)$/i);
   if (!pagoMatch) {
     await telegramPost('answerCallbackQuery', {
@@ -142,41 +151,74 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true });
   }
 
-  const nuevoEstado = accion === 'aprobar' ? 'aprobado' : 'rechazado';
-  await supabase.from('pagos_conciliacion').update({ estado: nuevoEstado }).eq('id', pagoId);
-
   const obs = extraerObservaciones(pago.observaciones);
+  const dni = obs.dni ? String(obs.dni).trim() || null : null;
+  const userId = pago.user_id
+    ? String(pago.user_id)
+    : obs.user_id
+    ? String(obs.user_id)
+    : null;
+
   let detalleExtra = '';
 
-  if (accion === 'aprobar' && pago.tipo === 'socio_pase') {
-    const codigo = normalizarCodigo(String(pago.codigo_ref || pago.referencia_id || ''));
-    if (codigo) {
-      await supabase
-        .from('pases_qr')
-        .upsert(
-          { codigo, tipo_pase: 'visitante_ruta', activo: true, dni: obs.dni ?? null },
-          { onConflict: 'codigo' }
-        );
-      detalleExtra = `\n\n✅ Pase activado en pases_qr: ${codigo}`;
+  if (accion === 'aprobar') {
+    const diasRaw = Number(pago.vigencia_dias ?? obs.vigencia_dias ?? 15);
+    const dias = diasRaw === 365 ? 365 : 15;
+    const planVigencia = dias === 365 ? '365d' : '15d';
+    const ahora = new Date();
+    const venceEn = new Date(ahora.getTime() + dias * 24 * 60 * 60 * 1000).toISOString();
+
+    if (pago.tipo === 'socio_pase') {
+      const codigo = normalizarCodigo(String(pago.codigo_ref || pago.referencia_id || ''));
+      if (codigo) {
+        const { data: existente } = await supabase
+          .from('pases_qr')
+          .select('id')
+          .or(dni ? `codigo.eq.${codigo},dni.eq.${dni}` : `codigo.eq.${codigo}`)
+          .limit(1)
+          .maybeSingle();
+
+        const payloadPase = {
+          codigo,
+          user_id: userId,
+          tipo_pase: dias === 365 ? 'anual' : 'socio',
+          dni,
+          plan_vigencia: planVigencia,
+          activado_en: ahora.toISOString(),
+          vence_en: venceEn,
+          activo: true,
+        };
+
+        const { error: errPase } = existente?.id
+          ? await supabase.from('pases_qr').update(payloadPase).eq('id', existente.id)
+          : await supabase.from('pases_qr').upsert(payloadPase, { onConflict: 'codigo' });
+
+        if (errPase) {
+          await telegramPost('answerCallbackQuery', {
+            callback_query_id: callbackId,
+            text: `Error activando pase: ${errPase.message}`,
+            show_alert: true,
+          });
+          return NextResponse.json({ ok: true });
+        }
+
+        detalleExtra = `\n\n✅ Pase activado: ${codigo} (${planVigencia})`;
+      }
+    } else {
+      const comercioId = String(pago.referencia_id || obs.comercio_id || pago.codigo_ref || '').trim();
+      if (comercioId) {
+        await supabase
+          .from('comercios')
+          .update({ verificado: true, estado_pago: 'activo' })
+          .eq('id', comercioId);
+        detalleExtra = `\n\n✅ Comercio dado de alta: ${comercioId}`;
+      }
     }
-  } else if (accion === 'rechazar') {
-    const comercioId = String(pago.referencia_id || obs.comercio_id || '').trim();
-    if (comercioId && pago.tipo !== 'socio_pase') {
-      await supabase
-        .from('comercios')
-        .update({ verificado: false, estado_pago: 'rechazado' })
-        .eq('id', comercioId);
-    }
-    detalleExtra = '\n\n❌ Pago marcado como rechazado.';
+
+    await supabase.from('pagos_conciliacion').update({ estado: 'aprobado' }).eq('id', pagoId);
   } else {
-    const comercioId = String(pago.referencia_id || obs.comercio_id || pago.codigo_ref || '').trim();
-    if (comercioId) {
-      await supabase
-        .from('comercios')
-        .update({ verificado: true, estado_pago: 'activo' })
-        .eq('id', comercioId);
-      detalleExtra = `\n\n✅ Comercio dado de alta: ${comercioId} (verificado = true, estado_pago = activo)`;
-    }
+    await supabase.from('pagos_conciliacion').update({ estado: 'rechazado' }).eq('id', pagoId);
+    detalleExtra = '\n\n❌ Pago marcado como rechazado.';
   }
 
   await telegramPost('answerCallbackQuery', {
