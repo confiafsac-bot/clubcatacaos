@@ -2,6 +2,15 @@
 import { getServerSession } from '@/lib/auth';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
 
+const TIPOS_VALIDOS = new Set(['socio_pase', 'comercio_mensualidad']);
+
+function extraerColumnaFaltante(message: string): string | null {
+  const match =
+    message.match(/column\s+["']?([a-zA-Z0-9_]+)["']?\s+of\s+relation/i) ||
+    message.match(/Could not find the ['"]?([a-zA-Z0-9_]+)['"]?\s+column/i);
+  return match?.[1] ?? null;
+}
+
 export async function POST(req: NextRequest) {
   const supabase = getSupabaseAdmin();
   if (!supabase) {
@@ -32,7 +41,9 @@ export async function POST(req: NextRequest) {
   }
 
   const session = await getServerSession().catch(() => null);
-  const tipo = String(body.tipo ?? 'socio_pase').trim() || 'socio_pase';
+  const tipoRaw = String(body.tipo ?? 'socio_pase').trim();
+  const tipo = TIPOS_VALIDOS.has(tipoRaw) ? tipoRaw : 'socio_pase';
+
   const planRaw = String(body.plan_vigencia ?? body.plan ?? '15d').toLowerCase();
   const planVigencia =
     planRaw === '365d' || planRaw === 'anual' || planRaw === '365'
@@ -47,15 +58,15 @@ export async function POST(req: NextRequest) {
       ? (body.observaciones as Record<string, unknown>)
       : {};
 
-  const insertPayload: Record<string, unknown> = {
+  let currentPayload: Record<string, unknown> = {
     tipo,
+    estado: 'pendiente',
     referencia_id: referenciaId,
     codigo_ref: referenciaId,
     monto,
     plan_vigencia: planVigencia,
     vigencia_dias: vigenciaDias,
     voucher_url: voucherUrl,
-    estado: 'pendiente_conciliacion',
     observaciones: {
       ...observacionesObj,
       plan_vigencia: planVigencia,
@@ -64,11 +75,10 @@ export async function POST(req: NextRequest) {
     },
   };
 
-  let currentPayload = { ...insertPayload };
   let pagoCreado: Record<string, unknown> | null = null;
   let lastError: { message: string } | null = null;
 
-  for (let intento = 0; intento < 8; intento++) {
+  for (let i = 0; i < 8; i++) {
     const { data, error } = await supabase
       .from('pagos_conciliacion')
       .insert(currentPayload)
@@ -82,11 +92,7 @@ export async function POST(req: NextRequest) {
     }
 
     lastError = error;
-    const match =
-      error.message.match(/column\s+["']?([a-zA-Z0-9_]+)["']?\s+of\s+relation/i) ||
-      error.message.match(/Could not find the ['"]?([a-zA-Z0-9_]+)['"]?\s+column/i);
-    const faltante = match?.[1];
-
+    const faltante = extraerColumnaFaltante(error.message);
     if (faltante && faltante in currentPayload) {
       const nextPayload = { ...currentPayload };
       delete nextPayload[faltante];
@@ -109,8 +115,8 @@ export async function POST(req: NextRequest) {
       pago: pagoCreado ?? {
         referencia_id: referenciaId,
         monto,
+        estado: 'pendiente',
         plan_vigencia: planVigencia,
-        estado: 'pendiente_conciliacion',
       },
     },
     { status: 201 }
