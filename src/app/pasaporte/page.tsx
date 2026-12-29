@@ -25,6 +25,9 @@ type UltimoPago = {
 };
 
 const STORAGE_MI_CARNET_KEY = 'clubcatacaos_mi_carnet_codigo';
+const CELULAR_COBRO = '955537731';
+const TITULAR_COBRO = 'E. Nogrovejo';
+const METODO_COBRO = 'Plin / Yape a Otros Bancos - Banco Dale';
 
 function normalizarCodigo(raw: string): string {
   return raw.trim().toUpperCase().replace(/\s+/g, '-');
@@ -54,6 +57,7 @@ export default function PasaportePage() {
   const [voucherUrl, setVoucherUrl] = useState('');
   const [subiendoVoucher, setSubiendoVoucher] = useState(false);
   const [enviandoPago, setEnviandoPago] = useState(false);
+  const [copiadoNumero, setCopiadoNumero] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [avisoPago, setAvisoPago] = useState<string | null>(null);
 
@@ -102,6 +106,16 @@ export default function PasaportePage() {
   useEffect(() => {
     void cargarMiCarnet();
   }, [cargarMiCarnet]);
+
+  const copiarNumeroCobro = async () => {
+    try {
+      await navigator.clipboard.writeText(CELULAR_COBRO);
+      setCopiadoNumero(true);
+      setTimeout(() => setCopiadoNumero(false), 2000);
+    } catch {
+      setError('No se pudo copiar el número automáticamente.');
+    }
+  };
 
   const consultarOtroCodigo = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -341,6 +355,24 @@ export default function PasaportePage() {
                 <p className="text-xs font-bold">Anual (365 días)</p>
                 <p className="mt-0.5 text-[11px] text-teal-300">S/. 50.00</p>
               </button>
+            </div>
+
+            <div className="space-y-1.5 rounded-2xl border border-teal-500/30 bg-teal-950/25 p-4 text-xs">
+              <p className="font-bold text-teal-200">{METODO_COBRO}</p>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-sm font-bold text-white">{CELULAR_COBRO}</span>
+                <button
+                  type="button"
+                  onClick={() => void copiarNumeroCobro()}
+                  className="rounded-lg border border-teal-400/40 bg-teal-500/15 px-3 py-1 text-[11px] font-semibold text-teal-200 hover:bg-teal-500/25"
+                >
+                  {copiadoNumero ? 'Copiado' : 'Copiar número'}
+                </button>
+              </div>
+              <p className="text-slate-300">
+                Titular: <strong className="text-white">{TITULAR_COBRO}</strong> · Monto:{' '}
+                <strong className="text-teal-300">S/. {montoPlan.toFixed(2)}</strong>
+              </p>
             </div>
 
             <form onSubmit={handleSolicitarPago} className="space-y-3">
