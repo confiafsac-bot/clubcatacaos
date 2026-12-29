@@ -6,7 +6,7 @@ import { useSearchParams } from 'next/navigation';
 import { QrScannerBox } from '@/components/QrScannerBox';
 import { MiCuentaComercio } from '@/components/MiCuentaComercio';
 
-type Tab = 'validar' | 'historial' | 'cuenta' | 'referidos';
+type Tab = 'beneficios' | 'historial' | 'cuenta' | 'referidos';
 
 type CanjeItem = {
   id: string;
@@ -111,14 +111,11 @@ function ValidarContenido() {
   const [afilError, setAfilError] = useState<string | null>(null);
 
   // Panel intranet
-  const [tab, setTab] = useState<Tab>('validar');
+  const [tab, setTab] = useState<Tab>('beneficios');
   const [comercioId, setComercioId] = useState('');
-  const [codigoPase, setCodigoPase] = useState('');
   const [paseInfo, setPaseInfo] = useState<PaseInfo | null>(null);
-  const [montoOriginal, setMontoOriginal] = useState('100');
-  const [descuentoPct, setDescuentoPct] = useState('10');
+  const [descuentoPct] = useState('10');
   const [canjes, setCanjes] = useState<CanjeItem[]>([]);
-  const [cargando, setCargando] = useState(false);
   const [copiado, setCopiado] = useState(false);
   const [aviso, setAviso] = useState<{ tipo: 'ok' | 'err'; texto: string } | null>(
     null
@@ -147,7 +144,6 @@ function ValidarContenido() {
         return;
       }
 
-      // Fallback: si había un ID guardado, intentar leerlo desde /api/comercios
       const fallbackId = (idManual || '').trim();
       if (fallbackId) {
         const resCom = await fetch(
@@ -325,10 +321,9 @@ function ValidarContenido() {
     void consultarComercio(id);
   };
 
-  const consultarPase = async (codigoManual?: string) => {
-    const objetivo = (codigoManual ?? codigoPase).trim().toUpperCase();
+  const consultarPase = async (codigoManual: string) => {
+    const objetivo = codigoManual.trim().toUpperCase();
     if (!objetivo) return;
-    setCodigoPase(objetivo);
     setAviso(null);
     setPaseInfo(null);
 
@@ -346,55 +341,6 @@ function ValidarContenido() {
       setAviso({ tipo: 'ok', texto: `Pase ${objetivo} verificado.` });
     } catch {
       setAviso({ tipo: 'err', texto: 'Error de red al consultar el pase.' });
-    }
-  };
-
-  const registrarRedencion = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAviso(null);
-
-    if (!comercioId.trim()) {
-      setAviso({ tipo: 'err', texto: 'Falta el ID del comercio.' });
-      return;
-    }
-    if (!codigoPase.trim()) {
-      setAviso({ tipo: 'err', texto: 'Escanea o escribe el código QR.' });
-      return;
-    }
-
-    setCargando(true);
-    try {
-      const res = await fetch('/api/canjes', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          codigo: codigoPase.trim().toUpperCase(),
-          comercio_id: comercioId.trim(),
-          monto_original: Number(montoOriginal),
-          descuento_pct: Number(descuentoPct),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setAviso({
-          tipo: 'err',
-          texto: data.error || 'No se pudo registrar el canje.',
-        });
-        return;
-      }
-      setAviso({
-        tipo: 'ok',
-        texto: `Redención registrada. Total a cobrar: S/. ${Number(
-          data.canje?.monto_final ?? 0
-        ).toFixed(2)}`,
-      });
-      setCodigoPase('');
-      setPaseInfo(null);
-      await cargarHistorial(comercioId.trim());
-    } catch {
-      setAviso({ tipo: 'err', texto: 'Error de red al guardar el canje.' });
-    } finally {
-      setCargando(false);
     }
   };
 
@@ -419,10 +365,7 @@ function ValidarContenido() {
     }
   };
 
-  const montoNum = Math.max(0, Number(montoOriginal) || 0);
   const pctNum = Math.min(50, Math.max(0, Number(descuentoPct) || 0));
-  const ahorroEstimado = (montoNum * pctNum) / 100;
-  const totalEstimado = montoNum - ahorroEstimado;
 
   const canjesDelMes = canjes.filter((c) => {
     if (!c.created_at) return true;
@@ -676,7 +619,7 @@ function ValidarContenido() {
         <nav className="grid grid-cols-4 gap-2 rounded-2xl border border-slate-800 bg-[#111c23] p-1.5 text-xs font-semibold">
           {(
             [
-              ['validar', 'Validar QR'],
+              ['beneficios', 'Beneficios'],
               ['historial', 'Historial'],
               ['cuenta', 'Mi Cuenta'],
               ['referidos', 'Referidos'],
@@ -709,11 +652,48 @@ function ValidarContenido() {
           </div>
         )}
 
-        {tab === 'validar' && (
+        {tab === 'beneficios' && (
           <section className="space-y-4">
-            <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-[#111c23] px-4 py-2.5 text-xs">
-              <span className="text-slate-400">Canjes del mes</span>
-              <strong className="text-teal-300">{canjesDelMes}</strong>
+            <div className="space-y-3 rounded-2xl border border-teal-500/30 bg-[#111c23] p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-bold text-white">
+                    Beneficios para socios Club Catacaos
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    Lo que tu negocio ofrece a quienes presentan su Carnet QR vigente.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTab('cuenta')}
+                  className="rounded-xl border border-teal-400/40 bg-teal-500/10 px-3 py-1.5 text-xs font-semibold text-teal-200 hover:bg-teal-500/20"
+                >
+                  Editar en Mi Cuenta
+                </button>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-xl border border-slate-800 bg-[#0b1318] p-3.5 text-xs">
+                  <p className="text-slate-400">Descuento activo</p>
+                  <p className="mt-1 text-lg font-bold text-teal-300">
+                    {pctNum}% de descuento
+                  </p>
+                  <p className="mt-0.5 text-slate-400">
+                    Aplicable al mostrar Carnet QR vigente.
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-800 bg-[#0b1318] p-3.5 text-xs">
+                  <p className="text-slate-400">Canjes registrados este mes</p>
+                  <p className="mt-1 text-lg font-bold text-white">
+                    {canjesDelMes}
+                  </p>
+                  <p className="mt-0.5 text-slate-400">
+                    Clientes atendidos con beneficio.
+                  </p>
+                </div>
+              </div>
             </div>
 
             <QrScannerBox
@@ -722,79 +702,25 @@ function ValidarContenido() {
               }}
             />
 
-            <form
-              onSubmit={registrarRedencion}
-              className="space-y-4 rounded-2xl border border-slate-800 bg-[#111c23] p-4"
-            >
-              <div className="flex gap-2">
-                <input
-                  value={codigoPase}
-                  onChange={(e) => setCodigoPase(e.target.value.toUpperCase())}
-                  placeholder="Código del pase (ej. CC-94821)"
-                  className="flex-1 rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2.5 text-sm uppercase outline-none focus:border-teal-400"
-                />
-                <button
-                  type="button"
-                  onClick={() => void consultarPase()}
-                  className="rounded-xl border border-teal-400/50 bg-teal-500/15 px-4 py-2.5 text-xs font-semibold text-teal-200"
-                >
-                  Verificar
-                </button>
+            {paseInfo && (
+              <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/50 px-4 py-3 text-xs text-emerald-200">
+                Pase: <strong>{paseInfo.codigo}</strong> · Estado:{' '}
+                {paseInfo.estado || 'activo'}
               </div>
+            )}
 
-              {paseInfo && (
-                <p className="text-xs text-emerald-300">
-                  Pase: <strong>{paseInfo.codigo}</strong> · Estado:{' '}
-                  {paseInfo.estado || 'activo'}
-                </p>
-              )}
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs text-slate-300">
-                    Consumo (S/.)
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    step="0.5"
-                    value={montoOriginal}
-                    onChange={(e) => setMontoOriginal(e.target.value)}
-                    className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm outline-none focus:border-teal-400"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs text-slate-300">
-                    Descuento (%)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    max="50"
-                    value={descuentoPct}
-                    onChange={(e) => setDescuentoPct(e.target.value)}
-                    className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm outline-none focus:border-teal-400"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-[#0b1318] px-4 py-3 text-xs">
-                <span className="text-slate-400">
-                  Descuento: S/. {ahorroEstimado.toFixed(2)}
-                </span>
-                <span className="text-sm font-bold text-teal-300">
-                  A cobrar: S/. {totalEstimado.toFixed(2)}
-                </span>
-              </div>
-
+            <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-[#111c23] px-4 py-3 text-xs">
+              <span className="text-slate-300">
+                Al escanear un QR verificas si el carnet está activo.
+              </span>
               <button
-                type="submit"
-                disabled={cargando}
-                className="w-full rounded-xl bg-teal-400 py-3 text-sm font-bold text-slate-950 hover:bg-teal-300 disabled:opacity-50"
+                type="button"
+                onClick={() => setTab('historial')}
+                className="font-semibold text-teal-300 hover:underline"
               >
-                {cargando ? 'REGISTRANDO...' : 'REGISTRAR REDENCIÓN'}
+                Ver historial →
               </button>
-            </form>
+            </div>
           </section>
         )}
 
