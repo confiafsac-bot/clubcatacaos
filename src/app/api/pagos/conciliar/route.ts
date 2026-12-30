@@ -30,6 +30,52 @@ function esErrorColumnaInexistente(message?: string | null): boolean {
   );
 }
 
+async function notificarTelegramPago(texto: string): Promise<{
+  ok: boolean;
+  error?: string;
+}> {
+  const token = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  const chatId = (process.env.TELEGRAM_CHAT_ID || '').trim();
+
+  if (!token || !chatId) {
+    return {
+      ok: false,
+      error: 'Falta TELEGRAM_BOT_TOKEN o TELEGRAM_CHAT_ID en el entorno.',
+    };
+  }
+
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: texto,
+        disable_web_page_preview: true,
+      }),
+    });
+
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      description?: string;
+    } | null;
+
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        error: data?.description || `HTTP ${res.status} al enviar a Telegram.`,
+      };
+    }
+
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Error de red con Telegram.',
+    };
+  }
+}
+
 async function asignarSiguienteNumeroFundador(
   supabase: NonNullable<ReturnType<typeof getSupabaseAdmin>>,
   codigoExcluir?: string
@@ -156,7 +202,30 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  return NextResponse.json({ ok: true, pago: data }, { status: 201 });
+  const mensaje = [
+    '🆕 Nueva solicitud en Club Catacaos',
+    `• Tipo: ${tipo}`,
+    `• Referencia: ${referenciaId}`,
+    `• Plan: ${planVigencia} · Categoría: ${categoriaSolicitada}`,
+    `• Monto: S/. ${monto.toFixed(2)}`,
+    `• Estado: pendiente`,
+    voucherUrl ? `• Voucher: ${voucherUrl}` : '• Voucher: no adjunto',
+  ].join('\n');
+
+  const tg = await notificarTelegramPago(mensaje);
+  if (!tg.ok) {
+    console.error('[telegram-pago]', tg.error);
+  }
+
+  return NextResponse.json(
+    {
+      ok: true,
+      pago: data,
+      telegram_ok: tg.ok,
+      telegram_error: tg.ok ? null : tg.error,
+    },
+    { status: 201 }
+  );
 }
 
 export async function PATCH(req: NextRequest) {
@@ -300,9 +369,24 @@ export async function PATCH(req: NextRequest) {
     }
   }
 
+  const tgPatch = await notificarTelegramPago(
+    [
+      nuevoEstado === 'aprobado' ? '✅ Pago aprobado' : '❌ Pago rechazado',
+      `• ID: ${pagoId}`,
+      `• Tipo: ${pago.tipo} · Ref: ${pago.referencia_id}`,
+      numeroFundadorAsignado !== null
+        ? `• Fundador asignado: #${numeroFundadorAsignado}`
+        : null,
+    ]
+      .filter(Boolean)
+      .join('\n')
+  );
+
   return NextResponse.json({
     ok: true,
     pago: pagoActualizado,
     numero_fundador: numeroFundadorAsignado,
+    telegram_ok: tgPatch.ok,
+    telegram_error: tgPatch.ok ? null : tgPatch.error,
   });
 }

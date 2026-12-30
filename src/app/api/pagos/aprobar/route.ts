@@ -22,6 +22,52 @@ function parseObservaciones(raw: unknown): Record<string, unknown> {
   return {};
 }
 
+async function notificarTelegram(texto: string): Promise<{
+  ok: boolean;
+  error?: string;
+}> {
+  const token = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  const chatId = (process.env.TELEGRAM_CHAT_ID || '').trim();
+
+  if (!token || !chatId) {
+    return {
+      ok: false,
+      error: 'Falta TELEGRAM_BOT_TOKEN o TELEGRAM_CHAT_ID en el entorno.',
+    };
+  }
+
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: texto,
+        disable_web_page_preview: true,
+      }),
+    });
+
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      description?: string;
+    } | null;
+
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        error: data?.description || `HTTP ${res.status} al enviar a Telegram.`,
+      };
+    }
+
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Error de red con Telegram.',
+    };
+  }
+}
+
 export async function POST(req: NextRequest) {
   const auth = await requireAdmin();
   if (!auth.ok) {
@@ -63,7 +109,24 @@ export async function POST(req: NextRequest) {
     if (errRech) {
       return NextResponse.json({ ok: false, error: errRech.message }, { status: 500 });
     }
-    return NextResponse.json({ ok: true, estado: 'rechazado', pago_id: pagoId });
+
+    const tgRech = await notificarTelegram(
+      [
+        '❌ Pago rechazado en Club Catacaos',
+        `• Pago ID: ${pagoId}`,
+        `• Tipo: ${String(pago.tipo ?? '')}`,
+        `• Ref: ${String(pago.referencia_id ?? pago.codigo_ref ?? '')}`,
+      ].join('\n')
+    );
+    if (!tgRech.ok) console.error('[telegram-aprobar-rechazar]', tgRech.error);
+
+    return NextResponse.json({
+      ok: true,
+      estado: 'rechazado',
+      pago_id: pagoId,
+      telegram_ok: tgRech.ok,
+      telegram_error: tgRech.ok ? null : tgRech.error,
+    });
   }
 
   const obs = parseObservaciones(pago.observaciones);
@@ -145,6 +208,16 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: errUpd.message }, { status: 500 });
   }
 
+  const tgOk = await notificarTelegram(
+    [
+      '✅ Pago aprobado en Club Catacaos',
+      `• Pago ID: ${pagoId}`,
+      `• Tipo: ${String(pago.tipo ?? '')} · Ref: ${referenciaId || '—'}`,
+      `• Vigencia: ${planVigencia} · Vence: ${venceEn.slice(0, 10)}`,
+    ].join('\n')
+  );
+  if (!tgOk.ok) console.error('[telegram-aprobar]', tgOk.error);
+
   return NextResponse.json({
     ok: true,
     estado: 'aprobado',
@@ -152,5 +225,7 @@ export async function POST(req: NextRequest) {
     referencia_id: referenciaId,
     user_id: userId,
     vence_en: venceEn,
+    telegram_ok: tgOk.ok,
+    telegram_error: tgOk.ok ? null : tgOk.error,
   });
 }
