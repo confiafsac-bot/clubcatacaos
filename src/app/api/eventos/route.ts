@@ -33,6 +33,13 @@ function normalizarFrecuencia(raw: unknown): FrecuenciaEvento | null {
     : null;
 }
 
+function parsearPrecio(raw: unknown, fallback = 0): number | null {
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return Math.round(num * 100) / 100;
+}
+
 function esErrorColumnaInexistente(message?: string | null): boolean {
   const msg = String(message ?? '').toLowerCase();
   return (
@@ -131,11 +138,11 @@ export async function POST(req: NextRequest) {
     typeof body?.lugar === 'string' && body.lugar.trim()
       ? body.lugar.trim()
       : null;
-  const fechaInicioRaw = String(body?.fecha_inicio ?? '').trim();
-  const fechaFinRaw =
-    typeof body?.fecha_fin === 'string' && body.fecha_fin.trim()
-      ? body.fecha_fin.trim()
+  const imagenUrl =
+    typeof body?.imagen_url === 'string' && body.imagen_url.trim()
+      ? body.imagen_url.trim()
       : null;
+  const fechaInicioRaw = String(body?.fecha_inicio ?? '').trim();
 
   if (!titulo) {
     return NextResponse.json(
@@ -158,6 +165,16 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const precioSocio = parsearPrecio(body?.precio_socio, 0);
+  const precioGeneral = parsearPrecio(body?.precio_general, precioSocio ?? 0);
+
+  if (precioSocio === null || precioGeneral === null) {
+    return NextResponse.json(
+      { ok: false, error: 'precio_socio y precio_general deben ser números >= 0.' },
+      { status: 400 }
+    );
+  }
+
   const fechaInicio = fechaInicioRaw ? new Date(fechaInicioRaw) : new Date();
   if (Number.isNaN(fechaInicio.getTime())) {
     return NextResponse.json(
@@ -166,21 +183,12 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  let fechaFinIso: string | null = null;
-  if (fechaFinRaw) {
-    const fechaFin = new Date(fechaFinRaw);
-    if (Number.isNaN(fechaFin.getTime())) {
-      return NextResponse.json(
-        { ok: false, error: 'fecha_fin no tiene un formato válido.' },
-        { status: 400 }
-      );
-    }
-    fechaFinIso = fechaFin.toISOString();
-  }
-
-  const cupoRaw = body?.cupo_maximo;
-  const cupoMaximo =
-    cupoRaw !== undefined && cupoRaw !== null && Number.isFinite(Number(cupoRaw))
+  const cupoRaw = body?.cupo ?? body?.cupo_maximo;
+  const cupo =
+    cupoRaw !== undefined &&
+    cupoRaw !== null &&
+    cupoRaw !== '' &&
+    Number.isFinite(Number(cupoRaw))
       ? Math.max(1, Math.floor(Number(cupoRaw)))
       : null;
 
@@ -191,10 +199,12 @@ export async function POST(req: NextRequest) {
       descripcion,
       area,
       frecuencia,
-      lugar,
       fecha_inicio: fechaInicio.toISOString(),
-      fecha_fin: fechaFinIso,
-      cupo_maximo: cupoMaximo,
+      lugar,
+      precio_socio: precioSocio,
+      precio_general: precioGeneral,
+      cupo,
+      imagen_url: imagenUrl,
       activo: true,
     })
     .select('*')
