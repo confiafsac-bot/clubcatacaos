@@ -1,14 +1,20 @@
 ﻿import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from '@/lib/auth';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
 
-const TIPOS_VALIDOS = new Set(['socio_pase', 'comercio_mensualidad']);
+type PlanVigencia = '15d' | '365d';
 
-function extraerColumnaFaltante(message: string): string | null {
-  const match =
-    message.match(/column\s+["']?([a-zA-Z0-9_]+)["']?\s+of\s+relation/i) ||
-    message.match(/Could not find the ['"]?([a-zA-Z0-9_]+)['"]?\s+column/i);
-  return match?.[1] ?? null;
+function normalizarCodigo(raw: string): string {
+  return raw.trim().toUpperCase().replace(/\s+/g, '-');
+}
+
+function normalizarPlan(raw: unknown): PlanVigencia {
+  const val = String(raw ?? '').toLowerCase();
+  return val === '365d' || val === 'anual' || val === '365' ? '365d' : '15d';
+}
+
+function esErrorColumnaInexistente(message?: string | null): boolean {
+  const msg = String(message ?? '').toLowerCase();
+  return msg.includes('column') && (msg.includes('does not exist') || msg.includes('schema cache'));
 }
 
 async function notificarTelegram(params: {
@@ -16,257 +22,242 @@ async function notificarTelegram(params: {
   tipo: string;
   referenciaId: string;
   monto: number;
-  planVigencia: string;
-  vigenciaDias: number;
+  planVigencia: PlanVigencia;
   voucherUrl: string | null;
-  nombre?: string | null;
-  dni?: string | null;
-  whatsapp?: string | null;
-  userId?: string | null;
-}): Promise<{ enviado: boolean; motivo?: string }> {
+  reglamentoVersion: string | null;
+}): Promise<{ enviado: boolean; error?: string }> {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
-  const chatId = (
-    process.env.TELEGRAM_ADMIN_CHAT_ID ||
-    process.env.TELEGRAM_CHAT_ID ||
-    ''
-  ).trim();
-
+  const chatId = process.env.TELEGRAM_ADMIN_CHAT_ID?.trim();
   if (!token || !chatId) {
-    return { enviado: false, motivo: 'Falta TELEGRAM_BOT_TOKEN o TELEGRAM_ADMIN_CHAT_ID' };
+    return { enviado: false, error: 'Telegram no configurado.' };
   }
 
-  const caption = [
-    '🧾 *Nuevo pago por conciliar*',
-    `• *ID:* \`${params.pagoId}\``,
-    `• *Tipo:* \`${params.tipo}\``,
-    `• *Referencia:* \`${params.referenciaId}\``,
-    `• *Monto:* S/ ${params.monto.toFixed(2)}`,
-    `• *Plan:* ${params.planVigencia} (${params.vigenciaDias} días)`,
-    params.nombre ? `• *Titular:* ${params.nombre}` : null,
-    params.dni ? `• *DNI:* ${params.dni}` : null,
-    params.whatsapp ? `• *WhatsApp:* ${params.whatsapp}` : null,
-    params.userId ? `• *User ID:* \`${params.userId}\`` : null,
-  ]
-    .filter(Boolean)
-    .join('\n');
-
-  const replyMarkup = {
-    inline_keyboard: [
-      [
-        { text: '✅ Aprobar', callback_data: `pago:aprobar:${params.pagoId}` },
-        { text: '❌ Rechazar', callback_data: `pago:rechazar:${params.pagoId}` },
-      ],
-    ],
-  };
+  const lineas = [
+    '🧾 *Nuevo voucher pendiente de conciliación*',
+    `• ID: \`${params.pagoId}\``,
+    `• Tipo: *${params.tipo}*`,
+    `• Referencia: \`${params.referenciaId}\``,
+    `• Plan: *${params.planVigencia}* · Monto: *S/. ${params.monto.toFixed(2)}*`,
+    params.reglamentoVersion
+      ? `• Reglamento aceptado: *v${params.reglamentoVersion}*`
+      : null,
+    params.voucherUrl ? `• Voucher: ${params.voucherUrl}` : null,
+  ].filter(Boolean);
 
   try {
-    if (params.voucherUrl) {
-      const res = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: chatId,
-          photo: params.voucherUrl,
-          caption,
-          parse_mode: 'Markdown',
-          reply_markup: replyMarkup,
-        }),
-      });
-      if (res.ok) return { enviado: true };
-    }
-
-    const resMsg = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         chat_id: chatId,
-        text: params.voucherUrl ? `${caption}\n• *Voucher:* ${params.voucherUrl}` : caption,
+        text: lineas.join('\n'),
         parse_mode: 'Markdown',
-        reply_markup: replyMarkup,
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '✅ Aprobar', callback_data: `pago:aprobar:${params.pagoId}` },
+              { text: '❌ Rechazar', callback_data: `pago:rechazar:${params.pagoId}` },
+            ],
+          ],
+        },
       }),
     });
-
-    if (!resMsg.ok) {
-      const txt = await resMsg.text().catch(() => '');
-      return { enviado: false, motivo: txt || `HTTP ${resMsg.status}` };
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.ok) {
+      return { enviado: false, error: String(data?.description || 'Error Telegram') };
     }
     return { enviado: true };
   } catch (err) {
     return {
       enviado: false,
-      motivo: err instanceof Error ? err.message : 'Error de red en Telegram',
+      error: err instanceof Error ? err.message : 'Error de red Telegram',
     };
   }
 }
 
-async function leerPayload(req: NextRequest): Promise<{
-  data: Record<string, unknown> | null;
-  voucherFile: File | null;
-}> {
-  const contentType = req.headers.get('content-type') || '';
-  if (contentType.includes('multipart/form-data')) {
-    const fd = await req.formData().catch(() => null);
-    if (!fd) return { data: null, voucherFile: null };
+async function registrarAceptacionReglamentoEnPase(
+  supabase: NonNullable<ReturnType<typeof getSupabaseAdmin>>,
+  params: {
+    codigo: string;
+    planVigencia: PlanVigencia;
+    reglamentoAceptadoEn: string;
+    reglamentoVersion: string;
+    titular?: string | null;
+    dni?: string | null;
+    whatsapp?: string | null;
+  }
+) {
+  const payloadUpdate = {
+    reglamento_aceptado_en: params.reglamentoAceptadoEn,
+    reglamento_version: params.reglamentoVersion,
+  };
 
-    const obj: Record<string, unknown> = {};
-    let voucherFile: File | null = null;
+  const { data: updated, error: updateError } = await supabase
+    .from('pases_qr')
+    .update(payloadUpdate)
+    .eq('codigo', params.codigo)
+    .select('codigo')
+    .maybeSingle();
 
-    for (const [key, val] of fd.entries()) {
-      if (key === 'voucher' && val instanceof File && val.size > 0) {
-        voucherFile = val;
-      } else if (typeof val === 'string') {
-        obj[key] = val;
-      }
+  if (updateError) {
+    if (esErrorColumnaInexistente(updateError.message)) {
+      return { guardado: false, motivo: 'columnas_pendientes_migracion' };
     }
-
-    obj.observaciones = {
-      nombre: obj.nombre || null,
-      whatsapp: obj.whatsapp || null,
-      dni: obj.dni || null,
-      medio_pago: obj.medio_pago || null,
-      celular_cobro: obj.celular_cobro || null,
-      titular_cobro: obj.titular_cobro || null,
-      plan: obj.plan || null,
-    };
-
-    return { data: obj, voucherFile };
+    return { guardado: false, motivo: updateError.message };
   }
 
-  const json = (await req.json().catch(() => null)) as Record<string, unknown> | null;
-  return { data: json, voucherFile: null };
+  if (updated?.codigo) {
+    return { guardado: true };
+  }
+
+  const { error: insertError } = await supabase.from('pases_qr').insert({
+    codigo: params.codigo,
+    estado: 'pendiente',
+    plan_vigencia: params.planVigencia,
+    titular: params.titular || null,
+    dni: params.dni || null,
+    whatsapp: params.whatsapp || null,
+    reglamento_aceptado_en: params.reglamentoAceptadoEn,
+    reglamento_version: params.reglamentoVersion,
+  });
+
+  if (insertError) {
+    if (esErrorColumnaInexistente(insertError.message)) {
+      return { guardado: false, motivo: 'columnas_pendientes_migracion' };
+    }
+    return { guardado: false, motivo: insertError.message };
+  }
+
+  return { guardado: true };
 }
 
 export async function POST(req: NextRequest) {
   const supabase = getSupabaseAdmin();
   if (!supabase) {
-    return NextResponse.json({ ok: false, error: 'Supabase no configurado.' }, { status: 500 });
-  }
-
-  const { data: body, voucherFile } = await leerPayload(req);
-  if (!body || typeof body !== 'object') {
-    return NextResponse.json({ ok: false, error: 'Payload inválido.' }, { status: 400 });
-  }
-
-  const referenciaId = String(body.referencia_id ?? body.codigo_ref ?? body.codigo ?? '')
-    .trim()
-    .toUpperCase();
-  const monto = Number(body.monto);
-  if (!referenciaId || !Number.isFinite(monto) || monto <= 0) {
     return NextResponse.json(
-      { ok: false, error: 'Datos de pago incompletos (referencia_id y monto).' },
-      { status: 400 }
+      { ok: false, error: 'Supabase no configurado.' },
+      { status: 500 }
     );
   }
 
-  const session = await getServerSession().catch(() => null);
-  const tipoRaw = String(body.tipo ?? 'socio_pase').trim();
-  const tipo = TIPOS_VALIDOS.has(tipoRaw) ? tipoRaw : 'socio_pase';
-  const planRaw = String(body.plan_vigencia ?? body.plan ?? '15d').toLowerCase();
-  const planVigencia =
-    planRaw === '365d' || planRaw === 'anual' || planRaw === 'anual_50' || planRaw === '365'
-      ? '365d'
-      : '15d';
-  const vigenciaDias =
-    Number(body.vigencia_dias) === 365 || planVigencia === '365d' ? 365 : 15;
+  let body: Record<string, unknown> = {};
+  let voucherUrl: string | null = null;
 
-  let voucherUrl = String(body.voucher_url ?? '').trim() || null;
-
-  if (voucherFile) {
-    const ext = (voucherFile.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '');
-    const path = `${tipo}/${referenciaId}-${Date.now()}.${ext || 'jpg'}`;
-    const bytes = new Uint8Array(await voucherFile.arrayBuffer());
-    const up = await supabase.storage.from('vouchers').upload(path, bytes, {
-      contentType: voucherFile.type || 'image/jpeg',
-      upsert: true,
-    });
-    if (!up.error) {
-      const pub = supabase.storage.from('vouchers').getPublicUrl(path);
-      voucherUrl = pub.data?.publicUrl || null;
+  const contentType = req.headers.get('content-type') || '';
+  if (contentType.includes('multipart/form-data')) {
+    const form = await req.formData().catch(() => null);
+    if (!form) {
+      return NextResponse.json(
+        { ok: false, error: 'FormData inválido.' },
+        { status: 400 }
+      );
     }
+    for (const [k, v] of form.entries()) {
+      if (typeof v === 'string') body[k] = v;
+    }
+    const file = form.get('voucher') || form.get('file');
+    if (file && typeof file === 'object' && 'arrayBuffer' in file) {
+      const f = file as File;
+      const ext = (f.name.split('.').pop() || 'jpg').toLowerCase();
+      const path = `vouchers/pase-${Date.now()}.${ext}`;
+      const buf = Buffer.from(await f.arrayBuffer());
+      const { error: upErr } = await supabase.storage
+        .from('comercios')
+        .upload(path, buf, { contentType: f.type || 'image/jpeg', upsert: true });
+      if (!upErr) {
+        const { data: pub } = supabase.storage.from('comercios').getPublicUrl(path);
+        voucherUrl = pub?.publicUrl || null;
+      }
+    }
+  } else {
+    body = ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
   }
+
+  const tipo = String(body.tipo ?? 'socio_pase').trim() || 'socio_pase';
+  const referenciaRaw = String(body.referencia_id ?? body.codigo_ref ?? '').trim();
+  const referenciaId = normalizarCodigo(
+    referenciaRaw || `CC-${Date.now().toString().slice(-5)}`
+  );
+  const planVigencia = normalizarPlan(body.plan_vigencia ?? body.plan);
+  const monto = Math.max(
+    0,
+    Number(body.monto ?? (planVigencia === '365d' ? 50 : 5)) || 0
+  );
+  voucherUrl =
+    voucherUrl ||
+    (typeof body.voucher_url === 'string' && body.voucher_url.trim()
+      ? body.voucher_url.trim()
+      : null);
 
   const obs =
     body.observaciones && typeof body.observaciones === 'object'
       ? (body.observaciones as Record<string, unknown>)
       : {};
 
-  let currentPayload: Record<string, unknown> = {
-    tipo,
-    estado: 'pendiente',
-    user_id: session?.userId ?? null,
-    referencia_id: referenciaId,
-    codigo_ref: referenciaId,
-    monto,
+  const reglamentoAceptado =
+    body.reglamento_aceptado === true || obs.reglamento_aceptado === true;
+  const reglamentoVersion = String(
+    body.reglamento_version ?? obs.reglamento_version ?? '1.0'
+  ).trim() || '1.0';
+  const reglamentoAceptadoEn = reglamentoAceptado ? new Date().toISOString() : null;
+
+  const observacionesFinal = {
+    ...obs,
     plan_vigencia: planVigencia,
-    vigencia_dias: vigenciaDias,
-    voucher_url: voucherUrl,
-    observaciones: {
-      ...obs,
-      plan_vigencia: planVigencia,
-      vigencia_dias: vigenciaDias,
-      user_id: session?.userId ?? null,
-    },
+    reglamento_aceptado: reglamentoAceptado,
+    reglamento_version: reglamentoVersion,
+    ...(reglamentoAceptadoEn ? { reglamento_aceptado_en: reglamentoAceptadoEn } : {}),
   };
 
-  let pagoCreado: Record<string, unknown> | null = null;
-  let lastError: { message: string } | null = null;
+  const { data: pago, error: pagoErr } = await supabase
+    .from('pagos_conciliacion')
+    .insert({
+      tipo,
+      referencia_id: referenciaId,
+      monto,
+      plan_vigencia: planVigencia,
+      voucher_url: voucherUrl,
+      estado: 'pendiente',
+      observaciones: observacionesFinal,
+    })
+    .select('*')
+    .single();
 
-  for (let i = 0; i < 8; i++) {
-    const { data, error } = await supabase
-      .from('pagos_conciliacion')
-      .insert(currentPayload)
-      .select('*')
-      .maybeSingle();
-
-    if (!error) {
-      pagoCreado = (data as Record<string, unknown> | null) ?? null;
-      lastError = null;
-      break;
-    }
-
-    lastError = error;
-    const faltante = extraerColumnaFaltante(error.message);
-    if (faltante && faltante in currentPayload) {
-      const next = { ...currentPayload };
-      delete next[faltante];
-      currentPayload = next;
-      continue;
-    }
-    break;
+  if (pagoErr) {
+    return NextResponse.json(
+      { ok: false, error: pagoErr.message },
+      { status: 500 }
+    );
   }
 
-  if (lastError) {
-    return NextResponse.json({ ok: false, error: lastError.message }, { status: 500 });
+  let reglamentoStatus: { guardado: boolean; motivo?: string } | null = null;
+  if (tipo === 'socio_pase' && reglamentoAceptado && reglamentoAceptadoEn) {
+    reglamentoStatus = await registrarAceptacionReglamentoEnPase(supabase, {
+      codigo: referenciaId,
+      planVigencia,
+      reglamentoAceptadoEn,
+      reglamentoVersion,
+      titular: typeof obs.nombre === 'string' ? obs.nombre : null,
+      dni: typeof obs.dni === 'string' ? obs.dni : null,
+      whatsapp: typeof obs.whatsapp === 'string' ? obs.whatsapp : null,
+    });
   }
 
-  const pagoId = String(pagoCreado?.id ?? referenciaId);
   const telegram = await notificarTelegram({
-    pagoId,
+    pagoId: String(pago.id),
     tipo,
     referenciaId,
     monto,
     planVigencia,
-    vigenciaDias,
     voucherUrl,
-    nombre: obs.nombre ? String(obs.nombre) : null,
-    dni: obs.dni ? String(obs.dni) : null,
-    whatsapp: obs.whatsapp ? String(obs.whatsapp) : null,
-    userId: session?.userId ?? null,
+    reglamentoVersion: reglamentoAceptado ? reglamentoVersion : null,
   });
 
   return NextResponse.json(
     {
       ok: true,
-      codigo_ref: referenciaId,
-      telegram_enviado: telegram.enviado,
-      telegram_error: telegram.motivo ?? null,
-      pago: pagoCreado ?? {
-        id: pagoId,
-        referencia_id: referenciaId,
-        monto,
-        estado: 'pendiente',
-        plan_vigencia: planVigencia,
-      },
+      pago,
+      reglamento: reglamentoStatus,
       telegram,
     },
     { status: 201 }
