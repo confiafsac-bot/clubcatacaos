@@ -1,9 +1,63 @@
 ﻿import Link from 'next/link';
 import { Suspense } from 'react';
-import { BrandLogo, ComerciosClient } from '@/components/ComerciosClient';
+import { connection } from 'next/server';
+import { createClient } from '@supabase/supabase-js';
+import { BrandLogo } from '@/components/ComerciosClient';
+import { DirectorioClub } from '@/components/DirectorioClub';
+import type { ComercioDirectorio } from '@/lib/directorio-comercios';
+
+async function cargarComerciosPortada(): Promise<ComercioDirectorio[]> {
+  await connection();
+
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  const key = (
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  )?.trim();
+
+  if (!url || !key) return [];
+
+  const supabase = createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  const consultaCompleta = await supabase
+    .from('comercios')
+    .select(
+      'id, nombre, rubro, area_principal, nivel_comercial, es_destacado, verificado, descuento_pct, direccion, logo_url, banner_url'
+    )
+    .limit(200);
+
+  if (!consultaCompleta.error && Array.isArray(consultaCompleta.data)) {
+    return consultaCompleta.data as ComercioDirectorio[];
+  }
+
+  // Respaldo si area_principal, nivel_comercial o descuento_pct aún no existen en comercios
+  const respaldo = await supabase
+    .from('comercios')
+    .select('id, nombre, rubro, es_destacado, verificado, direccion, logo_url, banner_url')
+    .limit(200);
+
+  if (respaldo.error || !Array.isArray(respaldo.data)) {
+    return [];
+  }
+
+  return respaldo.data.map((row) => ({
+    ...row,
+    area_principal: 'beneficios',
+    nivel_comercial: row.es_destacado ? 'destacado' : 'basico',
+    descuento_pct: 10,
+  })) as ComercioDirectorio[];
+}
+
+async function DirectorioPortadaContenido() {
+  const comercios = await cargarComerciosPortada();
+  return <DirectorioClub comercios={comercios} />;
+}
+
 export default function HomePage() {
   return (
-    <main className="mx-auto max-w-5xl px-4 pt-6 pb-24 space-y-6">
+    <main className="mx-auto max-w-5xl space-y-6 px-4 pt-6 pb-24">
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
         <div className="flex items-center gap-3">
           <BrandLogo />
@@ -29,6 +83,7 @@ export default function HomePage() {
           </Link>
         </div>
       </header>
+
       <section className="flex flex-col gap-3 rounded-2xl border border-emerald-500/30 bg-gradient-to-r from-[#0c3b2e] via-[#115e47] to-[#0f2942] p-4 text-white sm:flex-row sm:items-center sm:justify-between">
         <div className="space-y-1">
           <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-200">
@@ -50,19 +105,20 @@ export default function HomePage() {
           </Link>
         </div>
       </section>
+
       <Suspense
         fallback={
           <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {[0, 1, 2].map((n) => (
               <div
                 key={n}
-                className="h-64 rounded-2xl border border-slate-800 bg-[#101926] animate-pulse"
+                className="h-64 animate-pulse rounded-2xl border border-slate-800 bg-[#101926]"
               />
             ))}
           </section>
         }
       >
-        <ComerciosClient />
+        <DirectorioPortadaContenido />
       </Suspense>
     </main>
   );
