@@ -1,0 +1,211 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { getSupabaseAdmin } from '@/lib/supabase-admin';
+
+export const AREAS_CLUB = [
+  'beneficios',
+  'social',
+  'cultura',
+  'deporte',
+  'empresarial',
+  'turismo',
+] as const;
+
+export const FRECUENCIAS_EVENTO = [
+  'semanal',
+  'mensual',
+  'trimestral',
+  'semestral',
+  'anual',
+] as const;
+
+export type AreaClub = (typeof AREAS_CLUB)[number];
+export type FrecuenciaEvento = (typeof FRECUENCIAS_EVENTO)[number];
+
+function normalizarArea(raw: unknown): AreaClub | null {
+  const val = String(raw ?? '').trim().toLowerCase();
+  return (AREAS_CLUB as readonly string[]).includes(val) ? (val as AreaClub) : null;
+}
+
+function normalizarFrecuencia(raw: unknown): FrecuenciaEvento | null {
+  const val = String(raw ?? '').trim().toLowerCase();
+  return (FRECUENCIAS_EVENTO as readonly string[]).includes(val)
+    ? (val as FrecuenciaEvento)
+    : null;
+}
+
+function esErrorColumnaInexistente(message?: string | null): boolean {
+  const msg = String(message ?? '').toLowerCase();
+  return (
+    msg.includes('column') &&
+    (msg.includes('does not exist') || msg.includes('schema cache'))
+  );
+}
+
+export async function GET(req: NextRequest) {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) {
+    return NextResponse.json(
+      { ok: false, error: 'Supabase no configurado.' },
+      { status: 500 }
+    );
+  }
+
+  const areaRaw = req.nextUrl.searchParams.get('area')?.trim().toLowerCase() || '';
+  const freqRaw =
+    req.nextUrl.searchParams.get('frecuencia')?.trim().toLowerCase() || '';
+  const limitRaw = Number(req.nextUrl.searchParams.get('limit') ?? '100');
+  const limit = Number.isFinite(limitRaw)
+    ? Math.min(200, Math.max(1, Math.floor(limitRaw)))
+    : 100;
+
+  let areaFiltro: AreaClub | null = null;
+  if (areaRaw && areaRaw !== 'todas') {
+    areaFiltro = normalizarArea(areaRaw);
+    if (!areaFiltro) {
+      return NextResponse.json(
+        { ok: false, error: 'Área del club no válida.' },
+        { status: 400 }
+      );
+    }
+  }
+
+  let freqFiltro: FrecuenciaEvento | null = null;
+  if (freqRaw && freqRaw !== 'todas') {
+    freqFiltro = normalizarFrecuencia(freqRaw);
+    if (!freqFiltro) {
+      return NextResponse.json(
+        { ok: false, error: 'Frecuencia no válida.' },
+        { status: 400 }
+      );
+    }
+  }
+
+  const construirQuery = (incluirActivo: boolean) => {
+    let q = supabase.from('eventos_club').select('*');
+    if (incluirActivo) q = q.eq('activo', true);
+    if (areaFiltro) q = q.eq('area', areaFiltro);
+    if (freqFiltro) q = q.eq('frecuencia', freqFiltro);
+    return q.order('fecha_inicio', { ascending: true }).limit(limit);
+  };
+
+  let resultado = await construirQuery(true);
+
+  if (resultado.error && esErrorColumnaInexistente(resultado.error.message)) {
+    resultado = await construirQuery(false);
+  }
+
+  if (resultado.error) {
+    return NextResponse.json(
+      { ok: false, error: resultado.error.message },
+      { status: 500 }
+    );
+  }
+
+  const eventos = resultado.data ?? [];
+  return NextResponse.json({
+    ok: true,
+    total: eventos.length,
+    eventos,
+  });
+}
+
+export async function POST(req: NextRequest) {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) {
+    return NextResponse.json(
+      { ok: false, error: 'Supabase no configurado.' },
+      { status: 500 }
+    );
+  }
+
+  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+
+  const titulo = String(body?.titulo ?? '').trim();
+  const descripcion =
+    typeof body?.descripcion === 'string' && body.descripcion.trim()
+      ? body.descripcion.trim()
+      : null;
+  const area = normalizarArea(body?.area ?? 'social');
+  const frecuencia = normalizarFrecuencia(body?.frecuencia ?? 'mensual');
+  const lugar =
+    typeof body?.lugar === 'string' && body.lugar.trim()
+      ? body.lugar.trim()
+      : null;
+  const fechaInicioRaw = String(body?.fecha_inicio ?? '').trim();
+  const fechaFinRaw =
+    typeof body?.fecha_fin === 'string' && body.fecha_fin.trim()
+      ? body.fecha_fin.trim()
+      : null;
+
+  if (!titulo) {
+    return NextResponse.json(
+      { ok: false, error: 'El campo titulo es obligatorio.' },
+      { status: 400 }
+    );
+  }
+
+  if (!area) {
+    return NextResponse.json(
+      { ok: false, error: 'Área del club no válida.' },
+      { status: 400 }
+    );
+  }
+
+  if (!frecuencia) {
+    return NextResponse.json(
+      { ok: false, error: 'Frecuencia no válida.' },
+      { status: 400 }
+    );
+  }
+
+  const fechaInicio = fechaInicioRaw ? new Date(fechaInicioRaw) : new Date();
+  if (Number.isNaN(fechaInicio.getTime())) {
+    return NextResponse.json(
+      { ok: false, error: 'fecha_inicio no tiene un formato válido.' },
+      { status: 400 }
+    );
+  }
+
+  let fechaFinIso: string | null = null;
+  if (fechaFinRaw) {
+    const fechaFin = new Date(fechaFinRaw);
+    if (Number.isNaN(fechaFin.getTime())) {
+      return NextResponse.json(
+        { ok: false, error: 'fecha_fin no tiene un formato válido.' },
+        { status: 400 }
+      );
+    }
+    fechaFinIso = fechaFin.toISOString();
+  }
+
+  const cupoRaw = body?.cupo_maximo;
+  const cupoMaximo =
+    cupoRaw !== undefined && cupoRaw !== null && Number.isFinite(Number(cupoRaw))
+      ? Math.max(1, Math.floor(Number(cupoRaw)))
+      : null;
+
+  const { data, error } = await supabase
+    .from('eventos_club')
+    .insert({
+      titulo,
+      descripcion,
+      area,
+      frecuencia,
+      lugar,
+      fecha_inicio: fechaInicio.toISOString(),
+      fecha_fin: fechaFinIso,
+      cupo_maximo: cupoMaximo,
+      activo: true,
+    })
+    .select('*')
+    .single();
+
+  if (error) {
+    return NextResponse.json(
+      { ok: false, error: error.message },
+      { status: 500 }
+    );
+  }
+
+  return NextResponse.json({ ok: true, evento: data }, { status: 201 });
+}
