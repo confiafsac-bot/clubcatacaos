@@ -8,6 +8,9 @@ type ComercioRecord = Record<string, unknown> & {
   id: string;
   nombre: string;
   rubro?: string | null;
+  area_principal?: string | null;
+  nivel_comercial?: string | null;
+  descuento_pct?: number | null;
   descripcion?: string | null;
   telefono?: string | null;
   whatsapp?: string | null;
@@ -28,6 +31,16 @@ type ComercioRecord = Record<string, unknown> & {
   acepta_efectivo?: boolean | null;
   verificado?: boolean | null;
   estado_pago?: string | null;
+};
+
+type BeneficioActivo = {
+  id: string;
+  comercio_id: string;
+  titulo: string;
+  descripcion?: string | null;
+  descuento_pct: number;
+  activo: boolean;
+  creado_en?: string;
 };
 
 function textoLimpio(val: unknown): string | null {
@@ -56,6 +69,13 @@ function resolverRedUrl(
   return { href: `https://facebook.com/${handle}`, label: raw };
 }
 
+function etiquetaNivel(nivel: string | null): string {
+  const val = (nivel || 'basico').toLowerCase();
+  if (val === 'patrocinador') return 'Negocio Patrocinador';
+  if (val === 'destacado') return 'Negocio Destacado';
+  return 'Negocio Aliado Básico';
+}
+
 async function ComercioDetalleContenido({
   paramsPromise,
 }: {
@@ -78,17 +98,24 @@ async function ComercioDetalleContenido({
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
-  const { data, error } = await supabase
-    .from('comercios')
-    .select('*')
-    .eq('id', id)
-    .maybeSingle();
+  const [{ data, error }, { data: beneficiosData }] = await Promise.all([
+    supabase.from('comercios').select('*').eq('id', id).maybeSingle(),
+    supabase
+      .from('comercios_beneficios')
+      .select('id, comercio_id, titulo, descripcion, descuento_pct, activo, creado_en')
+      .eq('comercio_id', id)
+      .eq('activo', true)
+      .order('creado_en', { ascending: false }),
+  ]);
 
   if (error || !data) {
     return notFound();
   }
 
   const comercio = data as ComercioRecord;
+  const beneficios = Array.isArray(beneficiosData)
+    ? (beneficiosData as BeneficioActivo[])
+    : [];
 
   const fotos = extraerFotos(comercio.fotos_urls);
   const logoUrl = textoLimpio(comercio.logo_url);
@@ -102,6 +129,8 @@ async function ComercioDetalleContenido({
   const descripcion = textoLimpio(comercio.descripcion);
   const direccion = textoLimpio(comercio.direccion) || 'Catacaos, Piura';
   const precioReferencia = textoLimpio(comercio.precio_referencia);
+  const areaPrincipal = textoLimpio(comercio.area_principal);
+  const nivelLabel = etiquetaNivel(textoLimpio(comercio.nivel_comercial));
 
   const pagosAceptados: string[] = [
     comercio.acepta_yape ? 'Yape' : '',
@@ -133,12 +162,20 @@ async function ComercioDetalleContenido({
           ← Volver al directorio
         </Link>
 
-        <Link
-          href={`/comercios/${encodeURIComponent(comercio.id)}/oficina`}
-          className="rounded-xl bg-teal-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-teal-300"
-        >
-          Oficina / Validar QR
-        </Link>
+        <div className="flex gap-2">
+          <Link
+            href="/pasaporte"
+            className="rounded-xl border border-teal-400/40 bg-teal-500/10 px-3.5 py-2 text-xs font-semibold text-teal-200 hover:bg-teal-500/20"
+          >
+            Mi Carnet QR
+          </Link>
+          <Link
+            href={`/comercios/${encodeURIComponent(comercio.id)}/oficina`}
+            className="rounded-xl bg-teal-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-teal-300"
+          >
+            Oficina / Validar QR
+          </Link>
+        </div>
       </div>
 
       <section className="overflow-hidden rounded-3xl border border-slate-800 bg-[#111c23]">
@@ -171,6 +208,14 @@ async function ComercioDetalleContenido({
                 <span className="text-xs font-semibold uppercase tracking-wider text-teal-300">
                   {comercio.rubro || 'otro'}
                 </span>
+                {areaPrincipal && (
+                  <span className="rounded-full border border-slate-700 bg-[#0b1318] px-2.5 py-0.5 text-[11px] text-slate-300">
+                    Área: {areaPrincipal}
+                  </span>
+                )}
+                <span className="rounded-full border border-teal-400/35 bg-teal-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-teal-200">
+                  {nivelLabel}
+                </span>
                 {comercio.verificado && (
                   <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
                     Verificado
@@ -189,6 +234,66 @@ async function ComercioDetalleContenido({
               {descripcion}
             </p>
           )}
+
+          {/* Beneficios activos para Miembros */}
+          <section className="space-y-3 rounded-2xl border border-teal-500/35 bg-[#0b1318] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-xs font-bold uppercase tracking-wider text-teal-300">
+                  Beneficios activos para Miembros
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Presenta tu Carnet QR vigente al solicitar el canje en el local.
+                </p>
+              </div>
+              <span className="rounded-full border border-teal-400/35 bg-teal-500/10 px-3 py-1 text-[11px] font-semibold text-teal-200">
+                {beneficios.length > 0
+                  ? `${beneficios.length} beneficio(s)`
+                  : 'Beneficio base'}
+              </span>
+            </div>
+
+            {beneficios.length > 0 ? (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {beneficios.map((ben) => (
+                  <article
+                    key={ben.id}
+                    className="flex flex-col justify-between space-y-2 rounded-xl border border-slate-800 bg-[#111c23] p-4 text-xs"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="text-sm font-bold text-white">
+                          {ben.titulo}
+                        </h3>
+                        <span className="shrink-0 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
+                          {ben.descuento_pct}% dto.
+                        </span>
+                      </div>
+                      {ben.descripcion && (
+                        <p className="leading-relaxed text-slate-300">
+                          {ben.descripcion}
+                        </p>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-teal-300">
+                      Válido con Carnet QR activo
+                    </p>
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <p className="rounded-xl border border-slate-800 bg-[#111c23] p-3.5 text-xs text-slate-300">
+                Descuento base del comercio:{' '}
+                <strong className="text-teal-300">
+                  {typeof comercio.descuento_pct === 'number'
+                    ? comercio.descuento_pct
+                    : 10}
+                  % de descuento
+                </strong>{' '}
+                para socios con pase vigente.
+              </p>
+            )}
+          </section>
 
           <div className="grid gap-3 sm:grid-cols-2">
             {horarios && (
