@@ -959,6 +959,7 @@ function ValidarContenido() {
                 </div>
               </div>
             </div>
+            <GestorBeneficios comercioId={comercioId} />
 
             <QrScannerBox
               onDetected={(code: string) => {
