@@ -28,6 +28,7 @@ const STORAGE_MI_CARNET_KEY = 'clubcatacaos_mi_carnet_codigo';
 const CELULAR_COBRO = '955537731';
 const TITULAR_COBRO = 'E. Nogrovejo';
 const METODO_COBRO = 'Plin / Yape a Otros Bancos - Banco Dale';
+const REGLAMENTO_VERSION = '1.0';
 
 function normalizarCodigo(raw: string): string {
   return raw.trim().toUpperCase().replace(/\s+/g, '-');
@@ -54,6 +55,7 @@ export default function PasaportePage() {
   const [titular, setTitular] = useState('');
   const [dni, setDni] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
+  const [aceptoReglamento, setAceptoReglamento] = useState(false);
   const [voucherUrl, setVoucherUrl] = useState('');
   const [subiendoVoucher, setSubiendoVoucher] = useState(false);
   const [enviandoPago, setEnviandoPago] = useState(false);
@@ -171,6 +173,11 @@ export default function PasaportePage() {
     setError(null);
     setAvisoPago(null);
 
+    if (!aceptoReglamento) {
+      setError('Debes leer y aceptar el Reglamento de Membresía para continuar.');
+      return;
+    }
+
     if (!voucherUrl) {
       setError(`Adjunta tu voucher de S/. ${montoPlan.toFixed(2)} para activar tu carnet.`);
       return;
@@ -191,6 +198,8 @@ export default function PasaportePage() {
           plan_vigencia: planSeleccionado,
           vigencia_dias: diasPlan,
           voucher_url: voucherUrl,
+          reglamento_aceptado: true,
+          reglamento_version: REGLAMENTO_VERSION,
           observaciones: {
             nombre: titular.trim() || usuarioEmail || null,
             dni: dni.trim() || null,
@@ -198,6 +207,8 @@ export default function PasaportePage() {
             plan: planSeleccionado,
             plan_vigencia: planSeleccionado,
             vigencia_dias: diasPlan,
+            reglamento_aceptado: true,
+            reglamento_version: REGLAMENTO_VERSION,
           },
         }),
       });
@@ -421,9 +432,31 @@ export default function PasaportePage() {
                 {voucherUrl && <p className="mt-1 truncate text-[11px] text-teal-300">Voucher adjunto listo</p>}
               </div>
 
+              <label className="flex items-start gap-2.5 rounded-xl border border-slate-800 bg-[#0b1318] p-3 text-xs text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={aceptoReglamento}
+                  onChange={(e) => setAceptoReglamento(e.target.checked)}
+                  required
+                  className="mt-0.5 h-4 w-4 rounded border-slate-600 accent-teal-400"
+                />
+                <span>
+                  He leído y acepto el{' '}
+                  <Link
+                    href="/reglamento"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-semibold text-teal-300 underline hover:text-teal-200"
+                  >
+                    Reglamento de Membresía de Club Catacaos
+                  </Link>{' '}
+                  (v{REGLAMENTO_VERSION}). *
+                </span>
+              </label>
+
               <button
                 type="submit"
-                disabled={enviandoPago || subiendoVoucher}
+                disabled={enviandoPago || subiendoVoucher || !aceptoReglamento}
                 className="w-full rounded-xl bg-teal-400 py-3 text-sm font-bold text-slate-950 hover:bg-teal-300 disabled:opacity-50"
               >
                 {enviandoPago
