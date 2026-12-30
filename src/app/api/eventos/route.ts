@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import * as adminAuth from '@/lib/admin-auth';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
 
 export const AREAS_CLUB = [
@@ -46,6 +47,58 @@ function esErrorColumnaInexistente(message?: string | null): boolean {
     msg.includes('column') &&
     (msg.includes('does not exist') || msg.includes('schema cache'))
   );
+}
+
+async function autorizarAdmin(
+  req: NextRequest
+): Promise<{ ok: boolean; error?: string }> {
+  const mod = adminAuth as Record<string, unknown>;
+
+  for (const nombre of [
+    'verificarAdmin',
+    'isAdminAuthorized',
+    'requireAdminAuth',
+    'validarAdminRequest',
+  ]) {
+    const fn = mod[nombre];
+    if (typeof fn === 'function') {
+      const res = await (fn as (r: NextRequest) => unknown)(req);
+      if (res === true) return { ok: true };
+      if (typeof res === 'object' && res !== null && 'ok' in res) {
+        const obj = res as { ok?: boolean; error?: string };
+        return obj.ok
+          ? { ok: true }
+          : { ok: false, error: obj.error || 'No autorizado.' };
+      }
+      return { ok: false, error: 'No autorizado.' };
+    }
+  }
+
+  const esperado = (
+    process.env.ADMIN_API_TOKEN ||
+    process.env.ADMIN_SECRET ||
+    ''
+  ).trim();
+
+  if (!esperado) {
+    return {
+      ok: false,
+      error: 'Autenticación de administrador no configurada en el servidor.',
+    };
+  }
+
+  const headerToken = req.headers.get('x-admin-token')?.trim() || '';
+  const authHeader = req.headers.get('authorization')?.trim() || '';
+  const bearerToken = authHeader.toLowerCase().startsWith('bearer ')
+    ? authHeader.slice(7).trim()
+    : '';
+
+  const tokenRecibido = headerToken || bearerToken;
+  if (!tokenRecibido || tokenRecibido !== esperado) {
+    return { ok: false, error: 'No autorizado para crear eventos.' };
+  }
+
+  return { ok: true };
 }
 
 export async function GET(req: NextRequest) {
@@ -117,6 +170,14 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const auth = await autorizarAdmin(req);
+  if (!auth.ok) {
+    return NextResponse.json(
+      { ok: false, error: auth.error || 'No autorizado.' },
+      { status: 401 }
+    );
+  }
+
   const supabase = getSupabaseAdmin();
   if (!supabase) {
     return NextResponse.json(
