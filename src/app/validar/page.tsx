@@ -6,7 +6,15 @@ import { useSearchParams } from 'next/navigation';
 import { QrScannerBox } from '@/components/QrScannerBox';
 import { MiCuentaComercio } from '@/components/MiCuentaComercio';
 
-type Tab = 'beneficios' | 'historial' | 'cuenta' | 'referidos';
+type Tab = 'beneficios' | 'planes' | 'historial' | 'cuenta' | 'referidos';
+type NivelComercial = 'basico' | 'destacado' | 'patrocinador';
+type AreaClub =
+  | 'beneficios'
+  | 'social'
+  | 'cultura'
+  | 'deporte'
+  | 'empresarial'
+  | 'turismo';
 
 type CanjeItem = {
   id: string;
@@ -30,6 +38,8 @@ type EstadoComercio = {
   rubro?: string | null;
   verificado?: boolean | null;
   estado_pago?: string | null;
+  nivel_comercial?: NivelComercial | null;
+  area_principal?: AreaClub | null;
   plan_vigencia?: '15d' | '365d' | null;
   vence_en?: string | null;
 };
@@ -44,6 +54,54 @@ const RECENT_KEY = 'clubcatacaos_comercios_recientes';
 const CELULAR_COBRO = '955537731';
 const TITULAR_COBRO = 'E. Nogrovejo';
 const METODO_COBRO = 'Plin / Yape a Otros Bancos - Banco Dale';
+
+const PLANES_COMERCIALES: Record<
+  NivelComercial,
+  {
+    nombre: string;
+    precioLabel: string;
+    monto: number;
+    badge: string;
+    beneficios: string[];
+  }
+> = {
+  basico: {
+    nombre: 'Negocio Aliado Básico',
+    precioLabel: 'Gratis',
+    monto: 0,
+    badge: 'Ingreso gratuito',
+    beneficios: [
+      'Presencia en el directorio del club',
+      'Ficha comercial propia',
+      'Posibilidad de ofrecer beneficios QR',
+      'Estadísticas básicas de utilización',
+    ],
+  },
+  destacado: {
+    nombre: 'Negocio Destacado',
+    precioLabel: 'S/ 49 / mes',
+    monto: 49,
+    badge: 'Más visibilidad',
+    beneficios: [
+      'Todo lo del plan Básico',
+      'Publicidad destacada en el directorio',
+      'Campañas promocionales mensuales',
+      'Herramientas comerciales avanzadas',
+    ],
+  },
+  patrocinador: {
+    nombre: 'Negocio Patrocinador',
+    precioLabel: 'Desde S/ 200 / campaña',
+    monto: 200,
+    badge: 'Máximo alcance',
+    beneficios: [
+      'Todo lo del plan Destacado',
+      'Promociones patrocinadas en eventos',
+      'Producción de contenido dedicado',
+      'Presencia en la agenda del club',
+    ],
+  },
+};
 
 function leerRecientes(): ComercioReciente[] {
   try {
@@ -68,8 +126,11 @@ function calcularVigencia(comercio: EstadoComercio | null) {
   if (!comercio) {
     return { activo: false, diasRestantes: null as number | null, vencido: false };
   }
+  const nivel = (comercio.nivel_comercial || 'basico') as NivelComercial;
   const aprobado =
-    Boolean(comercio.verificado) || comercio.estado_pago === 'activo';
+    nivel === 'basico' ||
+    Boolean(comercio.verificado) ||
+    comercio.estado_pago === 'activo';
   if (!aprobado) {
     return { activo: false, diasRestantes: null as number | null, vencido: false };
   }
@@ -86,16 +147,18 @@ function calcularVigencia(comercio: EstadoComercio | null) {
   const diffMs = venceMs - Date.now();
   const diasRestantes = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
   return {
-    activo: diffMs > 0,
+    activo: diffMs > 0 || nivel === 'basico',
     diasRestantes: Math.max(0, diasRestantes),
-    vencido: diffMs <= 0,
+    vencido: diffMs <= 0 && nivel !== 'basico',
   };
 }
 
 function DatosPagoComercio({
+  monto,
   copiado,
   onCopiar,
 }: {
+  monto?: number;
   copiado: boolean;
   onCopiar: () => void;
 }) {
@@ -116,6 +179,13 @@ function DatosPagoComercio({
       </div>
       <p className="text-slate-300">
         Titular: <strong className="text-white">{TITULAR_COBRO}</strong>
+        {typeof monto === 'number' && monto > 0 && (
+          <>
+            {' '}
+            · Monto:{' '}
+            <strong className="text-teal-300">S/. {monto.toFixed(2)}</strong>
+          </>
+        )}
       </p>
     </div>
   );
@@ -133,14 +203,22 @@ function ValidarContenido() {
   const [idRapido, setIdRapido] = useState('');
   const [referidoPor, setReferidoPor] = useState('');
 
-  // Formulario corto de afiliación
+  // Formulario de afiliación (Básico gratis por defecto)
   const [afilNombre, setAfilNombre] = useState('');
   const [afilRubro, setAfilRubro] = useState('picanteria');
+  const [afilArea, setAfilArea] = useState<AreaClub>('beneficios');
+  const [afilPlan, setAfilPlan] = useState<NivelComercial>('basico');
   const [afilWhatsapp, setAfilWhatsapp] = useState('');
   const [afilVoucherUrl, setAfilVoucherUrl] = useState('');
   const [subiendoVoucher, setSubiendoVoucher] = useState(false);
   const [enviandoAfiliacion, setEnviandoAfiliacion] = useState(false);
   const [afilError, setAfilError] = useState<string | null>(null);
+
+  // Upgrade de plan dentro del panel
+  const [upgradePlan, setUpgradePlan] = useState<'destacado' | 'patrocinador'>('destacado');
+  const [upgradeVoucherUrl, setUpgradeVoucherUrl] = useState('');
+  const [upgradeMonto, setUpgradeMonto] = useState('49');
+  const [enviandoUpgrade, setEnviandoUpgrade] = useState(false);
 
   // Panel intranet
   const [tab, setTab] = useState<Tab>('beneficios');
@@ -277,10 +355,11 @@ function ValidarContenido() {
     }
   };
 
-  const handleVoucherChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setAfilError(null);
+  const subirArchivoVoucher = async (
+    file: File,
+    onDone: (url: string) => void,
+    onErr: (msg: string) => void
+  ) => {
     setSubiendoVoucher(true);
     try {
       const form = new FormData();
@@ -295,12 +374,30 @@ function ValidarContenido() {
       if (!res.ok || !data.url) {
         throw new Error(data.error || 'No se pudo subir el voucher.');
       }
-      setAfilVoucherUrl(String(data.url));
+      onDone(String(data.url));
     } catch (err) {
-      setAfilError(err instanceof Error ? err.message : 'Error al subir voucher.');
+      onErr(err instanceof Error ? err.message : 'Error al subir voucher.');
     } finally {
       setSubiendoVoucher(false);
     }
+  };
+
+  const handleVoucherChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setAfilError(null);
+    await subirArchivoVoucher(file, setAfilVoucherUrl, setAfilError);
+  };
+
+  const handleUpgradeVoucherChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setAviso(null);
+    await subirArchivoVoucher(file, setUpgradeVoucherUrl, (msg) =>
+      setAviso({ tipo: 'err', texto: msg })
+    );
   };
 
   const handleAfiliarSubmit = async (e: React.FormEvent) => {
@@ -311,8 +408,12 @@ function ValidarContenido() {
       setAfilError('Ingresa el nombre del comercio.');
       return;
     }
-    if (!afilVoucherUrl) {
-      setAfilError('Adjunta la foto del voucher de pago para enviar a Telegram.');
+
+    const esGratuito = afilPlan === 'basico';
+    if (!esGratuito && !afilVoucherUrl) {
+      setAfilError(
+        `Adjunta el voucher para solicitar el plan ${PLANES_COMERCIALES[afilPlan].nombre}.`
+      );
       return;
     }
 
@@ -324,11 +425,14 @@ function ValidarContenido() {
         body: JSON.stringify({
           nombre: afilNombre.trim(),
           rubro: afilRubro,
+          area_principal: afilArea,
+          nivel_comercial: afilPlan,
+          es_destacado: false,
           whatsapp: afilWhatsapp.trim() || null,
-          voucher_url: afilVoucherUrl,
+          voucher_url: esGratuito ? null : afilVoucherUrl,
           referido_por: referidoPor.trim() || null,
-          estado_pago: 'pendiente_validacion',
-          verificado: false,
+          estado_pago: esGratuito ? 'activo' : 'pendiente_validacion',
+          verificado: esGratuito,
         }),
       });
       const data = await res.json();
@@ -354,10 +458,67 @@ function ValidarContenido() {
     }
   };
 
+  const handleSolicitarUpgrade = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAviso(null);
+    if (!comercioId) return;
+    if (!upgradeVoucherUrl) {
+      setAviso({
+        tipo: 'err',
+        texto: 'Adjunta la foto del voucher para solicitar el upgrade.',
+      });
+      return;
+    }
+
+    const minimo = upgradePlan === 'patrocinador' ? 200 : 49;
+    const montoFinal = Math.max(minimo, Number(upgradeMonto) || minimo);
+
+    setEnviandoUpgrade(true);
+    try {
+      const res = await fetch('/api/pagos/conciliar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tipo: 'comercio_upgrade',
+          referencia_id: comercioId,
+          monto: montoFinal,
+          plan_vigencia: '15d',
+          voucher_url: upgradeVoucherUrl,
+          observaciones: {
+            nombre: comercioEstado?.nombre || comercioId,
+            nivel_solicitado: upgradePlan,
+            monto_solicitado: montoFinal,
+          },
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setAviso({
+          tipo: 'err',
+          texto: data?.error || 'No se pudo enviar la solicitud de upgrade.',
+        });
+        return;
+      }
+      setUpgradeVoucherUrl('');
+      setAviso({
+        tipo: 'ok',
+        texto: `Solicitud de upgrade a ${PLANES_COMERCIALES[upgradePlan].nombre} enviada para validación.`,
+      });
+    } catch {
+      setAviso({
+        tipo: 'err',
+        texto: 'Error de red al enviar la solicitud de upgrade.',
+      });
+    } finally {
+      setEnviandoUpgrade(false);
+    }
+  };
+
   const abrirFormularioOtroNegocio = () => {
     setAfilNombre('');
     setAfilWhatsapp('');
     setAfilVoucherUrl('');
+    setAfilPlan('basico');
     setAfilError(null);
     setModoAfiliarNuevo(true);
   };
@@ -412,6 +573,7 @@ function ValidarContenido() {
   };
 
   const pctNum = Math.min(50, Math.max(0, Number(descuentoPct) || 0));
+  const nivelActual = (comercioEstado?.nivel_comercial || 'basico') as NivelComercial;
 
   const canjesDelMes = canjes.filter((c) => {
     if (!c.created_at) return true;
@@ -431,7 +593,7 @@ function ValidarContenido() {
     );
   }
 
-  // PASO 1: Afiliación o recuperación rápida de negocio
+  // PASO 1: Afiliación gratuita (Negocio Aliado Básico) o acceso a negocio existente
   if (!comercioEstado || modoAfiliarNuevo) {
     return (
       <main className="min-h-screen bg-[#0b1318] px-4 py-8 pb-24 text-white">
@@ -439,15 +601,15 @@ function ValidarContenido() {
           <div className="flex items-start justify-between gap-3">
             <div>
               <span className="inline-flex items-center gap-2 rounded-full border border-teal-400/40 bg-teal-500/10 px-3 py-1 text-[11px] font-semibold text-teal-200">
-                Negocio · Acceso y Afiliación
+                Negocio Aliado Club Catacaos
               </span>
               <h1 className="mt-2 text-2xl font-bold">
                 {recientes.length > 0
-                  ? 'Abre tu panel o afilia otro negocio'
-                  : 'Suma tu negocio al directorio'}
+                  ? 'Abre tu panel o suma otro negocio'
+                  : 'Únete gratis como Negocio Aliado'}
               </h1>
               <p className="mt-1 text-xs text-slate-400">
-                Si ya tienes un negocio registrado, selecciónalo arriba o pega su ID para volver directo al panel.
+                El ingreso básico es gratuito. Si deseas más alcance, puedes elegir Destacado o Patrocinador.
               </p>
             </div>
             {comercioEstado && (
@@ -522,6 +684,26 @@ function ValidarContenido() {
               </p>
             )}
 
+            <div className="grid gap-2 sm:grid-cols-3">
+              {(['basico', 'destacado', 'patrocinador'] as const).map((plan) => (
+                <button
+                  key={plan}
+                  type="button"
+                  onClick={() => setAfilPlan(plan)}
+                  className={`rounded-xl border p-3 text-left text-xs transition ${
+                    afilPlan === plan
+                      ? 'border-teal-400 bg-teal-500/15 text-white'
+                      : 'border-slate-700 bg-[#0b1318] text-slate-300'
+                  }`}
+                >
+                  <p className="font-bold">{PLANES_COMERCIALES[plan].nombre.replace('Negocio ', '')}</p>
+                  <p className="mt-0.5 text-[11px] text-teal-300">
+                    {PLANES_COMERCIALES[plan].precioLabel}
+                  </p>
+                </button>
+              ))}
+            </div>
+
             <div>
               <label className="mb-1 block text-xs text-slate-300">
                 Nombre del negocio *
@@ -542,49 +724,73 @@ function ValidarContenido() {
                   onChange={(e) => setAfilRubro(e.target.value)}
                   className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm outline-none focus:border-teal-400"
                 >
-                  <option value="picanteria">Picantería</option>
+                  <option value="picanteria">Picantería / Gastronomía</option>
                   <option value="artesania">Artesanía</option>
                   <option value="hospedaje">Hoteles / Hospedaje</option>
-                  <option value="tour">Tours</option>
-                  <option value="otro">Otros</option>
+                  <option value="tour">Tours y Experiencias</option>
+                  <option value="salud">Salud / Bienestar</option>
+                  <option value="educacion">Educación</option>
+                  <option value="otro">Otros servicios</option>
                 </select>
               </div>
 
               <div>
-                <label className="mb-1 block text-xs text-slate-300">WhatsApp</label>
-                <input
-                  value={afilWhatsapp}
-                  onChange={(e) => setAfilWhatsapp(e.target.value)}
-                  placeholder="969..."
+                <label className="mb-1 block text-xs text-slate-300">
+                  Área del Club
+                </label>
+                <select
+                  value={afilArea}
+                  onChange={(e) => setAfilArea(e.target.value as AreaClub)}
                   className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm outline-none focus:border-teal-400"
-                />
+                >
+                  <option value="beneficios">Beneficios</option>
+                  <option value="social">Social</option>
+                  <option value="cultura">Cultura</option>
+                  <option value="deporte">Deporte y Bienestar</option>
+                  <option value="empresarial">Empresarial</option>
+                  <option value="turismo">Turismo y Experiencias</option>
+                </select>
               </div>
             </div>
 
-            <DatosPagoComercio
-              copiado={copiadoPago}
-              onCopiar={() => void copiarNumeroCobro()}
-            />
-
             <div>
-              <label className="mb-1 block text-xs text-slate-300">
-                Foto del voucher de pago *
-              </label>
+              <label className="mb-1 block text-xs text-slate-300">WhatsApp</label>
               <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                onChange={handleVoucherChange}
-                className="w-full text-xs text-slate-300"
+                value={afilWhatsapp}
+                onChange={(e) => setAfilWhatsapp(e.target.value)}
+                placeholder="969..."
+                className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm outline-none focus:border-teal-400"
               />
-              {subiendoVoucher && (
-                <p className="mt-1 text-[11px] text-slate-400">Subiendo voucher...</p>
-              )}
-              {afilVoucherUrl && (
-                <p className="mt-1 truncate text-[11px] text-teal-300">
-                  Voucher listo para enviar a Telegram
-                </p>
-              )}
             </div>
+
+            {afilPlan !== 'basico' && (
+              <>
+                <DatosPagoComercio
+                  monto={PLANES_COMERCIALES[afilPlan].monto}
+                  copiado={copiadoPago}
+                  onCopiar={() => void copiarNumeroCobro()}
+                />
+                <div>
+                  <label className="mb-1 block text-xs text-slate-300">
+                    Foto del voucher de pago *
+                  </label>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={handleVoucherChange}
+                    className="w-full text-xs text-slate-300"
+                  />
+                  {subiendoVoucher && (
+                    <p className="mt-1 text-[11px] text-slate-400">Subiendo voucher...</p>
+                  )}
+                  {afilVoucherUrl && (
+                    <p className="mt-1 truncate text-[11px] text-teal-300">
+                      Voucher listo para enviar a Telegram
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
 
             <button
               type="submit"
@@ -592,8 +798,10 @@ function ValidarContenido() {
               className="w-full rounded-xl bg-teal-400 py-3 text-sm font-bold text-slate-950 hover:bg-teal-300 disabled:opacity-50"
             >
               {enviandoAfiliacion
-                ? 'ENVIANDO...'
-                : 'ENVIAR VOUCHER Y SOLICITAR ALTA'}
+                ? 'REGISTRANDO...'
+                : afilPlan === 'basico'
+                ? 'REGISTRAR NEGOCIO GRATIS'
+                : 'ENVIAR VOUCHER Y SOLICITAR PLAN'}
             </button>
           </form>
         </div>
@@ -601,19 +809,19 @@ function ValidarContenido() {
     );
   }
 
-  // PASO 2: Solicitud pendiente o vigencia vencida
+  // PASO 2: Solicitud de plan pagado pendiente o vigencia vencida
   if (!estaActivo) {
     return (
       <main className="min-h-screen bg-[#0b1318] px-4 py-8 pb-24 text-white">
         <div className="mx-auto max-w-xl space-y-4 rounded-2xl border border-teal-500/30 bg-[#111c23] p-6">
           <p className="text-xs font-semibold uppercase tracking-wide text-teal-300">
-            {vigencia.vencido ? 'Vigencia vencida' : 'Solicitud en revisión'}
+            {vigencia.vencido ? 'Plan comercial vencido' : 'Solicitud en revisión'}
           </p>
           <h1 className="text-xl font-bold">{comercioEstado.nombre}</h1>
           <p className="text-xs text-slate-300">
             {vigencia.vencido
-              ? 'El plan de este negocio ha vencido. Renueva su vigencia (15 días o 365 días) para reactivar el panel.'
-              : 'Tu voucher ya fue enviado para validación. Apenas se apruebe en Telegram, al presionar Negocio entrarás directo a tu panel.'}
+              ? 'Tu plan destacado o patrocinador ha vencido. Renueva para mantener la publicidad destacada.'
+              : 'Tu voucher ya fue enviado para validación. Apenas se apruebe en Telegram, entrarás directo a tu panel.'}
           </p>
           <DatosPagoComercio
             copiado={copiadoPago}
@@ -640,17 +848,17 @@ function ValidarContenido() {
     );
   }
 
-  // PASO 3: Panel Intranet directo
+  // PASO 3: Panel Intranet del Negocio Aliado
   return (
     <main className="min-h-screen bg-[#0b1318] px-4 py-7 pb-24 text-white">
       <div className="mx-auto max-w-2xl space-y-5">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <span className="inline-flex items-center gap-2 rounded-full border border-teal-400/40 bg-teal-500/10 px-3 py-1 text-[11px] font-semibold text-teal-200">
-              {comercioEstado.nombre} · Activo
-              {vigencia.diasRestantes !== null && ` (${vigencia.diasRestantes}d)`}
+              {comercioEstado.nombre} · {PLANES_COMERCIALES[nivelActual].nombre}
+              {vigencia.diasRestantes !== null && nivelActual !== 'basico' && ` (${vigencia.diasRestantes}d)`}
             </span>
-            <h1 className="mt-2 text-2xl font-bold">Panel del Comercio</h1>
+            <h1 className="mt-2 text-2xl font-bold">Panel del Negocio Aliado</h1>
           </div>
 
           <div className="flex items-center gap-2 text-xs">
@@ -671,10 +879,11 @@ function ValidarContenido() {
           </div>
         </header>
 
-        <nav className="grid grid-cols-4 gap-2 rounded-2xl border border-slate-800 bg-[#111c23] p-1.5 text-xs font-semibold">
+        <nav className="grid grid-cols-5 gap-1.5 rounded-2xl border border-slate-800 bg-[#111c23] p-1.5 text-[11px] font-semibold sm:text-xs">
           {(
             [
               ['beneficios', 'Beneficios'],
+              ['planes', 'Planes'],
               ['historial', 'Historial'],
               ['cuenta', 'Mi Cuenta'],
               ['referidos', 'Referidos'],
@@ -713,7 +922,7 @@ function ValidarContenido() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-base font-bold text-white">
-                    Beneficios para socios Club Catacaos
+                    Beneficios para Miembros del Club
                   </h2>
                   <p className="text-xs text-slate-400">
                     Lo que tu negocio ofrece a quienes presentan su Carnet QR vigente.
@@ -721,10 +930,10 @@ function ValidarContenido() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setTab('cuenta')}
+                  onClick={() => setTab('planes')}
                   className="rounded-xl border border-teal-400/40 bg-teal-500/10 px-3 py-1.5 text-xs font-semibold text-teal-200 hover:bg-teal-500/20"
                 >
-                  Editar en Mi Cuenta
+                  Mejorar plan
                 </button>
               </div>
 
@@ -763,19 +972,128 @@ function ValidarContenido() {
                 {paseInfo.estado || 'activo'}
               </div>
             )}
+          </section>
+        )}
 
-            <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-[#111c23] px-4 py-3 text-xs">
-              <span className="text-slate-300">
-                Al escanear un QR verificas si el carnet está activo.
-              </span>
-              <button
-                type="button"
-                onClick={() => setTab('historial')}
-                className="font-semibold text-teal-300 hover:underline"
-              >
-                Ver historial →
-              </button>
+        {tab === 'planes' && (
+          <section className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-3">
+              {(['basico', 'destacado', 'patrocinador'] as const).map((plan) => {
+                const info = PLANES_COMERCIALES[plan];
+                const esActual = nivelActual === plan;
+                return (
+                  <div
+                    key={plan}
+                    className={`flex flex-col justify-between rounded-2xl border p-4 text-xs ${
+                      esActual
+                        ? 'border-emerald-500/50 bg-emerald-950/20'
+                        : 'border-slate-800 bg-[#111c23]'
+                    }`}
+                  >
+                    <div className="space-y-2">
+                      <span className="inline-flex rounded-full border border-teal-400/30 bg-teal-500/10 px-2.5 py-0.5 text-[10px] font-semibold text-teal-200">
+                        {esActual ? 'Tu plan actual' : info.badge}
+                      </span>
+                      <h3 className="text-sm font-bold text-white">{info.nombre}</h3>
+                      <p className="text-base font-extrabold text-teal-300">
+                        {info.precioLabel}
+                      </p>
+                      <ul className="space-y-1 pt-1 text-slate-300">
+                        {info.beneficios.map((b) => (
+                          <li key={b}>• {b}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
+
+            <form
+              onSubmit={handleSolicitarUpgrade}
+              className="space-y-4 rounded-2xl border border-teal-500/30 bg-[#111c23] p-5"
+            >
+              <div>
+                <h2 className="text-base font-bold text-white">
+                  Solicitar upgrade opcional
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Destaca tu negocio en Club Catacaos o patrocina una campaña promocional.
+                </p>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs text-slate-300">
+                    Plan a activar
+                  </label>
+                  <select
+                    value={upgradePlan}
+                    onChange={(e) => {
+                      const next = e.target.value as 'destacado' | 'patrocinador';
+                      setUpgradePlan(next);
+                      setUpgradeMonto(next === 'patrocinador' ? '200' : '49');
+                    }}
+                    className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm outline-none focus:border-teal-400"
+                  >
+                    <option value="destacado">Negocio Destacado (S/ 49 / mes)</option>
+                    <option value="patrocinador">
+                      Negocio Patrocinador (desde S/ 200 / campaña)
+                    </option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs text-slate-300">
+                    Monto depositado (S/.)
+                  </label>
+                  <input
+                    type="number"
+                    min={upgradePlan === 'patrocinador' ? 200 : 49}
+                    step="1"
+                    value={upgradeMonto}
+                    onChange={(e) => setUpgradeMonto(e.target.value)}
+                    className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm outline-none focus:border-teal-400"
+                  />
+                </div>
+              </div>
+
+              <DatosPagoComercio
+                monto={Number(upgradeMonto) || (upgradePlan === 'patrocinador' ? 200 : 49)}
+                copiado={copiadoPago}
+                onCopiar={() => void copiarNumeroCobro()}
+              />
+
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">
+                  Foto del voucher *
+                </label>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={handleUpgradeVoucherChange}
+                  className="w-full text-xs text-slate-300"
+                />
+                {subiendoVoucher && (
+                  <p className="mt-1 text-[11px] text-slate-400">Subiendo voucher...</p>
+                )}
+                {upgradeVoucherUrl && (
+                  <p className="mt-1 truncate text-[11px] text-teal-300">
+                    Voucher listo para enviar
+                  </p>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                disabled={enviandoUpgrade || subiendoVoucher}
+                className="w-full rounded-xl bg-teal-400 py-3 text-sm font-bold text-slate-950 hover:bg-teal-300 disabled:opacity-50"
+              >
+                {enviandoUpgrade
+                  ? 'ENVIANDO SOLICITUD...'
+                  : 'ENVIAR VOUCHER DE UPGRADE'}
+              </button>
+            </form>
           </section>
         )}
 
