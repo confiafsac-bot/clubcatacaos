@@ -31,21 +31,37 @@ const FALLBACK_LOGO_SVG =
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect width="128" height="128" rx="24" fill="#0b8064"/><circle cx="64" cy="64" r="38" fill="none" stroke="#fbbf24" stroke-width="6"/><text x="64" y="75" text-anchor="middle" font-family="Arial,sans-serif" font-size="38" font-weight="700" fill="#ffffff">CC</text></svg>`
   );
 
-export function BrandLogo({ className = 'h-11 w-11' }: { className?: string }) {
-  const [src, setSrc] = useState('/club-catacaos.png');
+export function BrandLogo({
+  className = 'h-11 w-11',
+  srcOverride,
+}: {
+  className?: string;
+  srcOverride?: string | null;
+}) {
+  const candidatos = useMemo(() => {
+    const lista: string[] = [];
+    if (srcOverride && srcOverride.trim()) lista.push(srcOverride.trim());
+    lista.push('/club-catacaos.png');
+    lista.push(FALLBACK_LOGO_SVG);
+    return Array.from(new Set(lista));
+  }, [srcOverride]);
+
+  const [idx, setIdx] = useState(0);
+
+  useEffect(() => {
+    setIdx(0);
+  }, [candidatos]);
+
+  const src = candidatos[idx] ?? FALLBACK_LOGO_SVG;
 
   return (
     <img
       src={src}
       alt="Club Catacaos"
+      loading="eager"
+      decoding="sync"
       onError={() => {
-        if (src === '/club-catacaos.png') {
-          setSrc('/icon-512.png');
-        } else if (src === '/icon-512.png') {
-          setSrc('/apple-icon.png');
-        } else {
-          setSrc(FALLBACK_LOGO_SVG);
-        }
+        setIdx((prev) => (prev + 1 < candidatos.length ? prev + 1 : candidatos.length - 1));
       }}
       className={`${className} rounded-xl object-cover border border-slate-700 bg-slate-900 shrink-0`}
     />
