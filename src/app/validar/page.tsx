@@ -5,6 +5,7 @@ import { Suspense, useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { QrScannerBox } from '@/components/QrScannerBox';
 import { MiCuentaComercio } from '@/components/MiCuentaComercio';
+import { GestorBeneficios } from '@/components/GestorBeneficios';
 
 type Tab = 'beneficios' | 'planes' | 'historial' | 'cuenta' | 'referidos';
 type NivelComercial = 'basico' | 'destacado' | 'patrocinador';
@@ -696,7 +697,9 @@ function ValidarContenido() {
                       : 'border-slate-700 bg-[#0b1318] text-slate-300'
                   }`}
                 >
-                  <p className="font-bold">{PLANES_COMERCIALES[plan].nombre.replace('Negocio ', '')}</p>
+                  <p className="font-bold">
+                    {PLANES_COMERCIALES[plan].nombre.replace('Negocio ', '')}
+                  </p>
                   <p className="mt-0.5 text-[11px] text-teal-300">
                     {PLANES_COMERCIALES[plan].precioLabel}
                   </p>
@@ -959,7 +962,8 @@ function ValidarContenido() {
                 </div>
               </div>
             </div>
-            <GestorBeneficios comercioId={comercioId} />
+
+            {comercioId && <GestorBeneficios comercioId={comercioId} />}
 
             <QrScannerBox
               onDetected={(code: string) => {
