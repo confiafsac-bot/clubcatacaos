@@ -19,6 +19,23 @@ function getSupabaseAdmin(): SupabaseClient | null {
   });
 }
 
+function resolverDestino(tipoRaw: string): {
+  bucket: 'comercios-media' | 'vouchers';
+  carpeta: string;
+} {
+  const tipo = tipoRaw.trim().toLowerCase();
+  if (tipo === 'voucher' || tipo === 'voucher_pase') {
+    return { bucket: 'vouchers', carpeta: 'vouchers' };
+  }
+  if (tipo === 'logo') {
+    return { bucket: 'comercios-media', carpeta: 'logos' };
+  }
+  if (tipo === 'beneficio') {
+    return { bucket: 'comercios-media', carpeta: 'beneficios' };
+  }
+  return { bucket: 'comercios-media', carpeta: 'portadas' };
+}
+
 export async function POST(req: Request) {
   const supabase = getSupabaseAdmin();
   if (!supabase) {
@@ -31,7 +48,7 @@ export async function POST(req: Request) {
   try {
     const formData = await req.formData();
     const file = formData.get('file');
-    const tipo = String(formData.get('tipo') ?? 'portada'); // 'logo' | 'portada'
+    const tipo = String(formData.get('tipo') ?? 'portada');
 
     if (!(file instanceof File)) {
       return NextResponse.json(
@@ -60,13 +77,14 @@ export async function POST(req: Request) {
         : file.type === 'image/webp'
           ? 'webp'
           : 'jpg';
-    const carpeta = tipo === 'logo' ? 'logos' : 'portadas';
+
+    const { bucket, carpeta } = resolverDestino(tipo);
     const ruta = `${carpeta}/${Date.now()}-${crypto.randomUUID()}.${ext}`;
 
     const buffer = Buffer.from(await file.arrayBuffer());
 
     const { error: uploadError } = await supabase.storage
-      .from('comercios-media')
+      .from(bucket)
       .upload(ruta, buffer, {
         contentType: file.type,
         upsert: false,
@@ -80,11 +98,12 @@ export async function POST(req: Request) {
     }
 
     const { data } = supabase.storage
-      .from('comercios-media')
+      .from(bucket)
       .getPublicUrl(ruta);
 
     return NextResponse.json({
       ok: true,
+      bucket,
       path: ruta,
       url: data.publicUrl,
     });
