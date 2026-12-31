@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import ClubNav from '@/components/ClubNav';
 
 type PlanVigencia = '15d' | '365d';
 
@@ -12,6 +13,7 @@ type EstadoPasaporteApi = {
   codigo?: string;
   titular?: string | null;
   nombre?: string | null;
+  nombre_completo?: string | null;
   plan_vigencia?: PlanVigencia | string | null;
   vence_en?: string | null;
   dias_restantes?: number | null;
@@ -63,6 +65,7 @@ function normalizarPlan(raw: unknown): PlanVigencia {
 export default function PasaportePage() {
   const [autenticado, setAutenticado] = useState(false);
   const [usuarioEmail, setUsuarioEmail] = useState<string | null>(null);
+  const [usuarioNombre, setUsuarioNombre] = useState<string | null>(null);
   const [miCodigo, setMiCodigo] = useState('');
   const [miCarnet, setMiCarnet] = useState<EstadoPasaporteApi | null>(null);
   const [ultimoPago, setUltimoPago] = useState<UltimoPago | null>(null);
@@ -104,6 +107,7 @@ export default function PasaportePage() {
       if (res.ok && data) {
         setAutenticado(Boolean(data.autenticado));
         setUsuarioEmail(data.usuario?.email ?? null);
+        setUsuarioNombre(data.usuario?.nombre ?? data.usuario?.full_name ?? null);
         setUltimoPago(data.ultimo_pago ?? null);
 
         if (data.pase?.codigo) {
@@ -168,13 +172,24 @@ export default function PasaportePage() {
   const diasPlan = planSeleccionado === '365d' ? 365 : 15;
 
   const nombreMiembro = useMemo(() => {
-    const desdeApi = (miCarnet?.titular || miCarnet?.nombre || '').trim();
-    if (desdeApi) return desdeApi;
-    const desdeForm = titular.trim();
-    if (desdeForm) return desdeForm;
-    if (usuarioEmail) return usuarioEmail.split('@')[0];
-    return 'Miembro del Club';
-  }, [miCarnet?.titular, miCarnet?.nombre, titular, usuarioEmail]);
+    const candidato =
+      miCarnet?.titular ||
+      miCarnet?.nombre ||
+      miCarnet?.nombre_completo ||
+      usuarioNombre ||
+      titular ||
+      (usuarioEmail ? usuarioEmail.split('@')[0] : '') ||
+      '';
+    const limpio = candidato.trim();
+    return limpio || 'Miembro del Club';
+  }, [
+    miCarnet?.titular,
+    miCarnet?.nombre,
+    miCarnet?.nombre_completo,
+    usuarioNombre,
+    titular,
+    usuarioEmail,
+  ]);
 
   const handleVoucherChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -282,21 +297,24 @@ export default function PasaportePage() {
   );
 
   return (
-    <main className="min-h-screen bg-[#0b1318] px-4 py-8 pb-24 text-white">
-      <div className="mx-auto max-w-4xl space-y-6">
-        <header className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <span className="inline-flex items-center rounded-full border border-teal-400/40 bg-teal-500/10 px-3 py-1 text-[11px] font-semibold text-teal-200">
-              {vigente ? 'Oficina del Miembro · Club Catacaos' : 'Carnet Personal · Club Catacaos'}
-            </span>
-            <h1 className="mt-2 text-2xl font-bold">
-              {vigente ? 'Mi Oficina y Carnet QR' : 'Mi Carnet QR'}
-            </h1>
-            {usuarioEmail && (
-              <p className="mt-0.5 text-xs text-slate-400">Sesión: {usuarioEmail}</p>
-            )}
-          </div>
-          <div className="flex gap-2">
+    <div className="min-h-screen bg-[#0b1318] text-white">
+      <ClubNav />
+      <main className="px-4 py-6 pb-24">
+        <div className="mx-auto max-w-4xl space-y-6">
+          <header className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <span className="inline-flex items-center rounded-full border border-teal-400/40 bg-teal-500/10 px-3 py-1 text-[11px] font-semibold text-teal-200">
+                {vigente
+                  ? 'Oficina del Miembro · Club Catacaos'
+                  : 'Carnet Personal · Club Catacaos'}
+              </span>
+              <h1 className="mt-2 text-2xl font-bold">
+                {vigente ? 'Mi Oficina y Carnet QR' : 'Mi Carnet QR'}
+              </h1>
+              {usuarioEmail && (
+                <p className="mt-0.5 text-xs text-slate-400">Sesión: {usuarioEmail}</p>
+              )}
+            </div>
             {!autenticado && (
               <Link
                 href="/login?next=/pasaporte"
@@ -305,328 +323,326 @@ export default function PasaportePage() {
                 Entrar
               </Link>
             )}
-            <Link
-              href="/"
-              className="rounded-xl border border-slate-700 bg-[#111c23] px-3 py-2 text-xs text-slate-200 hover:border-teal-400"
-            >
-              Directorio público
-            </Link>
-          </div>
-        </header>
+          </header>
 
-        {cargandoMio ? (
-          <section className="rounded-2xl border border-slate-800 bg-[#111c23] p-6 text-xs text-slate-400">
-            Verificando tu estado de vigencia...
-          </section>
-        ) : vigente && miCarnet?.codigo && miQrUrl ? (
-          <>
-            <section className="space-y-4 rounded-2xl border border-emerald-500/35 bg-[#111c23] p-6 text-center">
-              <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
-                <span className="rounded-full bg-emerald-500/15 px-3 py-1 font-semibold text-emerald-300">
-                  Tu carnet está vigente
-                </span>
-                <span className="rounded-full border border-slate-700 bg-[#0b1318] px-3 py-1 text-slate-300">
-                  {planLabel}
-                </span>
-                {typeof miCarnet.dias_restantes === 'number' && (
-                  <span className="rounded-full border border-teal-400/30 bg-teal-500/10 px-3 py-1 font-semibold text-teal-200">
-                    {miCarnet.dias_restantes} día(s) restantes
+          {cargandoMio ? (
+            <section className="rounded-2xl border border-slate-800 bg-[#111c23] p-6 text-xs text-slate-400">
+              Verificando tu estado de vigencia...
+            </section>
+          ) : vigente && miCarnet?.codigo && miQrUrl ? (
+            <>
+              <section className="space-y-4 rounded-2xl border border-emerald-500/35 bg-[#111c23] p-6 text-center">
+                <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
+                  <span className="rounded-full bg-emerald-500/15 px-3 py-1 font-semibold text-emerald-300">
+                    Tu carnet está vigente
                   </span>
+                  <span className="rounded-full border border-slate-700 bg-[#0b1318] px-3 py-1 text-slate-300">
+                    {planLabel}
+                  </span>
+                  {typeof miCarnet.dias_restantes === 'number' && (
+                    <span className="rounded-full border border-teal-400/30 bg-teal-500/10 px-3 py-1 font-semibold text-teal-200">
+                      {miCarnet.dias_restantes} día(s) restantes
+                    </span>
+                  )}
+                </div>
+
+                <div className="mx-auto inline-block rounded-2xl bg-white p-4">
+                  <img src={miQrUrl} alt={`Mi QR ${miCarnet.codigo}`} className="h-52 w-52" />
+                </div>
+
+                <div>
+                  <p className="text-xl font-extrabold tracking-wider text-white">
+                    {miCarnet.codigo}
+                  </p>
+                  {miCarnet.vence_en && (
+                    <p className="mt-1 text-xs text-slate-400">
+                      Vence el{' '}
+                      <strong className="text-slate-200">
+                        {new Date(miCarnet.vence_en).toLocaleDateString('es-PE', {
+                          day: '2-digit',
+                          month: 'short',
+                          year: 'numeric',
+                        })}
+                      </strong>
+                    </p>
+                  )}
+                </div>
+              </section>
+
+              <section className="space-y-4 rounded-2xl border border-teal-500/25 bg-[#111c23] p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3.5">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-emerald-400/40 bg-emerald-400/15 text-base font-extrabold text-emerald-300">
+                      {nombreMiembro.slice(0, 2).toUpperCase()}
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-teal-300">
+                        Oficina del Miembro
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-lg font-bold text-white">{nombreMiembro}</h2>
+                        <Link
+                          href="/perfil"
+                          className="rounded-lg border border-teal-400/40 bg-teal-500/15 px-2.5 py-0.5 text-xs font-semibold text-teal-200 hover:bg-teal-500/25"
+                        >
+                          Mi Perfil · Ver / Editar
+                        </Link>
+                      </div>
+                    </div>
+                  </div>
+
+                  <Link
+                    href="/beneficios"
+                    className="rounded-xl bg-emerald-400 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-emerald-300"
+                  >
+                    🏷️ Beneficios
+                  </Link>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                  {MODULOS_MIEMBRO.map((mod) => (
+                    <Link
+                      key={mod.href}
+                      href={mod.href}
+                      className="group flex flex-col items-start gap-2 rounded-2xl border border-slate-800 bg-[#0b1318] p-4 transition hover:-translate-y-0.5 hover:border-teal-400/60"
+                    >
+                      <span className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700/80 bg-[#111c23] text-2xl transition group-hover:scale-105">
+                        {mod.icono}
+                      </span>
+                      <div>
+                        <p className="text-sm font-bold text-white group-hover:text-teal-300">
+                          {mod.titulo}
+                        </p>
+                        <p className="text-[11px] text-slate-400">{mod.detalle}</p>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              </section>
+            </>
+          ) : (
+            <section className="mx-auto max-w-xl space-y-4 rounded-2xl border border-amber-500/35 bg-[#111c23] p-6">
+              <div className="space-y-1">
+                <span className="inline-flex rounded-full bg-amber-500/15 px-3 py-1 text-[11px] font-semibold text-amber-300">
+                  {ultimoPago?.estado === 'pendiente'
+                    ? `Pago en revisión (${ultimoPago.referencia_id || miCodigo || 'pendiente'})`
+                    : miCarnet?.vencido
+                      ? 'Tu carnet está vencido'
+                      : 'Aún no tienes carnet activo'}
+                </span>
+                <h2 className="pt-1 text-lg font-bold text-white">Activa o renueva tu carnet</h2>
+                <p className="text-xs text-slate-300">
+                  {ultimoPago?.estado === 'pendiente'
+                    ? 'Ya recibimos tu voucher. Apenas se apruebe, se habilitarán tu QR y tu oficina de miembro.'
+                    : 'Sin pago aprobado en servidor no se muestra ningún QR vigente ni los módulos de miembro.'}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setPlanSeleccionado('15d')}
+                  className={`rounded-xl border p-3 text-left transition ${
+                    planSeleccionado === '15d'
+                      ? 'border-teal-400 bg-teal-500/15 text-white'
+                      : 'border-slate-700 bg-[#0b1318] text-slate-300'
+                  }`}
+                >
+                  <p className="text-xs font-bold">15 días</p>
+                  <p className="mt-0.5 text-[11px] text-teal-300">S/. 5.00</p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPlanSeleccionado('365d')}
+                  className={`rounded-xl border p-3 text-left transition ${
+                    planSeleccionado === '365d'
+                      ? 'border-teal-400 bg-teal-500/15 text-white'
+                      : 'border-slate-700 bg-[#0b1318] text-slate-300'
+                  }`}
+                >
+                  <p className="text-xs font-bold">Anual (365 días)</p>
+                  <p className="mt-0.5 text-[11px] text-teal-300">S/. 50.00</p>
+                </button>
+              </div>
+
+              <div className="space-y-1.5 rounded-2xl border border-teal-500/30 bg-teal-950/25 p-4 text-xs">
+                <p className="font-bold text-teal-200">{METODO_COBRO}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-sm font-bold text-white">{CELULAR_COBRO}</span>
+                  <button
+                    type="button"
+                    onClick={() => void copiarNumeroCobro()}
+                    className="rounded-lg border border-teal-400/40 bg-teal-500/15 px-3 py-1 text-[11px] font-semibold text-teal-200 hover:bg-teal-500/25"
+                  >
+                    {copiadoNumero ? 'Copiado' : 'Copiar número'}
+                  </button>
+                </div>
+                <p className="text-slate-300">
+                  Titular: <strong className="text-white">{TITULAR_COBRO}</strong> · Monto:{' '}
+                  <strong className="text-teal-300">S/. {montoPlan.toFixed(2)}</strong>
+                </p>
+              </div>
+
+              <form onSubmit={handleSolicitarPago} className="space-y-3">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs text-slate-300">Titular</label>
+                    <input
+                      value={titular}
+                      onChange={(e) => setTitular(e.target.value)}
+                      placeholder="Nombre completo"
+                      className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm outline-none focus:border-teal-400"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs text-slate-300">DNI</label>
+                    <input
+                      value={dni}
+                      onChange={(e) => setDni(e.target.value)}
+                      placeholder="Opcional"
+                      className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm outline-none focus:border-teal-400"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs text-slate-300">WhatsApp</label>
+                  <input
+                    value={whatsapp}
+                    onChange={(e) => setWhatsapp(e.target.value)}
+                    placeholder="969..."
+                    className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm outline-none focus:border-teal-400"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs text-slate-300">
+                    Voucher de pago (S/. {montoPlan.toFixed(2)}) *
+                  </label>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={handleVoucherChange}
+                    className="w-full text-xs text-slate-300"
+                  />
+                  {subiendoVoucher && (
+                    <p className="mt-1 text-[11px] text-slate-400">Subiendo voucher...</p>
+                  )}
+                  {voucherUrl && (
+                    <p className="mt-1 truncate text-[11px] text-teal-300">Voucher adjunto listo</p>
+                  )}
+                </div>
+
+                <label className="flex items-start gap-2.5 rounded-xl border border-slate-800 bg-[#0b1318] p-3 text-xs text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={aceptoReglamento}
+                    onChange={(e) => setAceptoReglamento(e.target.checked)}
+                    required
+                    className="mt-0.5 h-4 w-4 rounded border-slate-600 accent-teal-400"
+                  />
+                  <span>
+                    He leído y acepto el{' '}
+                    <Link
+                      href="/reglamento"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-semibold text-teal-300 underline hover:text-teal-200"
+                    >
+                      Reglamento de Membresía de Club Catacaos
+                    </Link>{' '}
+                    (v{REGLAMENTO_VERSION}). *
+                  </span>
+                </label>
+
+                <button
+                  type="submit"
+                  disabled={enviandoPago || subiendoVoucher || !aceptoReglamento}
+                  className="w-full rounded-xl bg-teal-400 py-3 text-sm font-bold text-slate-950 hover:bg-teal-300 disabled:opacity-50"
+                >
+                  {enviandoPago
+                    ? 'ENVIANDO VOUCHER...'
+                    : planSeleccionado === '365d'
+                      ? 'PAGAR PLAN ANUAL 365 DÍAS (S/. 50)'
+                      : 'PAGAR PLAN 15 DÍAS (S/. 5)'}
+                </button>
+
+                {error && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-rose-500/40 bg-rose-950/70 px-4 py-3 text-xs text-rose-200"
+                  >
+                    {error}
+                  </div>
                 )}
-              </div>
 
-              <div className="mx-auto inline-block rounded-2xl bg-white p-4">
-                <img src={miQrUrl} alt={`Mi QR ${miCarnet.codigo}`} className="h-52 w-52" />
-              </div>
+                {avisoPago && (
+                  <div
+                    role="status"
+                    className="rounded-xl border border-emerald-500/40 bg-emerald-950/70 px-4 py-3 text-xs text-emerald-200"
+                  >
+                    {avisoPago}
+                  </div>
+                )}
+              </form>
+            </section>
+          )}
 
-              <div>
-                <p className="text-xl font-extrabold tracking-wider text-white">{miCarnet.codigo}</p>
-                {miCarnet.vence_en && (
-                  <p className="mt-1 text-xs text-slate-400">
-                    Vence el{' '}
-                    <strong className="text-slate-200">
-                      {new Date(miCarnet.vence_en).toLocaleDateString('es-PE', {
-                        day: '2-digit',
-                        month: 'short',
-                        year: 'numeric',
-                      })}
-                    </strong>
+          <section className="mx-auto max-w-xl space-y-3 rounded-2xl border border-slate-800 bg-[#111c23] p-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-bold uppercase tracking-wide text-slate-300">
+                Verificar otro código (solo consulta)
+              </h2>
+              <button
+                type="button"
+                onClick={() => void cargarMiCarnet(miCodigo)}
+                className="text-[11px] text-teal-300 hover:underline"
+              >
+                Refrescar estado
+              </button>
+            </div>
+
+            <form onSubmit={consultarOtroCodigo} className="flex gap-2">
+              <input
+                value={codigoConsulta}
+                onChange={(e) => setCodigoConsulta(e.target.value.toUpperCase())}
+                placeholder="Ej. CC-37901"
+                className="flex-1 rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-xs uppercase outline-none focus:border-teal-400"
+              />
+              <button
+                type="submit"
+                disabled={consultando}
+                className="rounded-xl border border-slate-600 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:border-teal-400"
+              >
+                {consultando ? 'Buscando...' : 'Consultar'}
+              </button>
+            </form>
+
+            {resultadoConsulta && (
+              <div className="space-y-1 rounded-xl border border-slate-800 bg-[#0b1318] p-3 text-xs">
+                <div className="flex items-center justify-between">
+                  <strong className="text-white">{resultadoConsulta.codigo}</strong>
+                  <span
+                    className={
+                      resultadoConsulta.vigente
+                        ? 'font-semibold text-emerald-300'
+                        : 'font-semibold text-amber-300'
+                    }
+                  >
+                    {resultadoConsulta.vigente ? 'Vigente' : 'No vigente'}
+                  </span>
+                </div>
+                {typeof resultadoConsulta.dias_restantes === 'number' && (
+                  <p className="text-slate-400">
+                    {resultadoConsulta.dias_restantes} día(s) restantes
                   </p>
                 )}
               </div>
-            </section>
-
-            <section className="space-y-4 rounded-2xl border border-teal-500/25 bg-[#111c23] p-5">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3.5">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-emerald-400/40 bg-emerald-400/15 text-base font-extrabold text-emerald-300">
-                    {nombreMiembro.slice(0, 2).toUpperCase()}
-                  </div>
-                  <div>
-                    <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-teal-300">
-                      Oficina del Miembro
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-lg font-bold text-white">{nombreMiembro}</h2>
-                      <Link
-                        href="/perfil"
-                        className="rounded-lg border border-teal-400/40 bg-teal-500/15 px-2.5 py-0.5 text-xs font-semibold text-teal-200 hover:bg-teal-500/25"
-                      >
-                        Mi Perfil · Ver / Editar
-                      </Link>
-                    </div>
-                  </div>
-                </div>
-
-                <Link
-                  href="/beneficios"
-                  className="rounded-xl bg-emerald-400 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-emerald-300"
-                >
-                  🏷️ Beneficios
-                </Link>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-                {MODULOS_MIEMBRO.map((mod) => (
-                  <Link
-                    key={mod.href}
-                    href={mod.href}
-                    className="group flex flex-col items-start gap-2 rounded-2xl border border-slate-800 bg-[#0b1318] p-4 transition hover:-translate-y-0.5 hover:border-teal-400/60"
-                  >
-                    <span className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700/80 bg-[#111c23] text-2xl transition group-hover:scale-105">
-                      {mod.icono}
-                    </span>
-                    <div>
-                      <p className="text-sm font-bold text-white group-hover:text-teal-300">
-                        {mod.titulo}
-                      </p>
-                      <p className="text-[11px] text-slate-400">{mod.detalle}</p>
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            </section>
-          </>
-        ) : (
-          <section className="mx-auto max-w-xl space-y-4 rounded-2xl border border-amber-500/35 bg-[#111c23] p-6">
-            <div className="space-y-1">
-              <span className="inline-flex rounded-full bg-amber-500/15 px-3 py-1 text-[11px] font-semibold text-amber-300">
-                {ultimoPago?.estado === 'pendiente'
-                  ? `Pago en revisión (${ultimoPago.referencia_id || miCodigo || 'pendiente'})`
-                  : miCarnet?.vencido
-                    ? 'Tu carnet está vencido'
-                    : 'Aún no tienes carnet activo'}
-              </span>
-              <h2 className="pt-1 text-lg font-bold text-white">Activa o renueva tu carnet</h2>
-              <p className="text-xs text-slate-300">
-                {ultimoPago?.estado === 'pendiente'
-                  ? 'Ya recibimos tu voucher. Apenas se apruebe, se habilitarán tu QR y tu oficina de miembro.'
-                  : 'Sin pago aprobado en servidor no se muestra ningún QR vigente ni los módulos de miembro.'}
-              </p>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => setPlanSeleccionado('15d')}
-                className={`rounded-xl border p-3 text-left transition ${
-                  planSeleccionado === '15d'
-                    ? 'border-teal-400 bg-teal-500/15 text-white'
-                    : 'border-slate-700 bg-[#0b1318] text-slate-300'
-                }`}
-              >
-                <p className="text-xs font-bold">15 días</p>
-                <p className="mt-0.5 text-[11px] text-teal-300">S/. 5.00</p>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setPlanSeleccionado('365d')}
-                className={`rounded-xl border p-3 text-left transition ${
-                  planSeleccionado === '365d'
-                    ? 'border-teal-400 bg-teal-500/15 text-white'
-                    : 'border-slate-700 bg-[#0b1318] text-slate-300'
-                }`}
-              >
-                <p className="text-xs font-bold">Anual (365 días)</p>
-                <p className="mt-0.5 text-[11px] text-teal-300">S/. 50.00</p>
-              </button>
-            </div>
-
-            <div className="space-y-1.5 rounded-2xl border border-teal-500/30 bg-teal-950/25 p-4 text-xs">
-              <p className="font-bold text-teal-200">{METODO_COBRO}</p>
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-sm font-bold text-white">{CELULAR_COBRO}</span>
-                <button
-                  type="button"
-                  onClick={() => void copiarNumeroCobro()}
-                  className="rounded-lg border border-teal-400/40 bg-teal-500/15 px-3 py-1 text-[11px] font-semibold text-teal-200 hover:bg-teal-500/25"
-                >
-                  {copiadoNumero ? 'Copiado' : 'Copiar número'}
-                </button>
-              </div>
-              <p className="text-slate-300">
-                Titular: <strong className="text-white">{TITULAR_COBRO}</strong> · Monto:{' '}
-                <strong className="text-teal-300">S/. {montoPlan.toFixed(2)}</strong>
-              </p>
-            </div>
-
-            <form onSubmit={handleSolicitarPago} className="space-y-3">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs text-slate-300">Titular</label>
-                  <input
-                    value={titular}
-                    onChange={(e) => setTitular(e.target.value)}
-                    placeholder="Nombre completo"
-                    className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm outline-none focus:border-teal-400"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs text-slate-300">DNI</label>
-                  <input
-                    value={dni}
-                    onChange={(e) => setDni(e.target.value)}
-                    placeholder="Opcional"
-                    className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm outline-none focus:border-teal-400"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs text-slate-300">WhatsApp</label>
-                <input
-                  value={whatsapp}
-                  onChange={(e) => setWhatsapp(e.target.value)}
-                  placeholder="969..."
-                  className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm outline-none focus:border-teal-400"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs text-slate-300">
-                  Voucher de pago (S/. {montoPlan.toFixed(2)}) *
-                </label>
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  onChange={handleVoucherChange}
-                  className="w-full text-xs text-slate-300"
-                />
-                {subiendoVoucher && (
-                  <p className="mt-1 text-[11px] text-slate-400">Subiendo voucher...</p>
-                )}
-                {voucherUrl && (
-                  <p className="mt-1 truncate text-[11px] text-teal-300">Voucher adjunto listo</p>
-                )}
-              </div>
-
-              <label className="flex items-start gap-2.5 rounded-xl border border-slate-800 bg-[#0b1318] p-3 text-xs text-slate-300">
-                <input
-                  type="checkbox"
-                  checked={aceptoReglamento}
-                  onChange={(e) => setAceptoReglamento(e.target.checked)}
-                  required
-                  className="mt-0.5 h-4 w-4 rounded border-slate-600 accent-teal-400"
-                />
-                <span>
-                  He leído y acepto el{' '}
-                  <Link
-                    href="/reglamento"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="font-semibold text-teal-300 underline hover:text-teal-200"
-                  >
-                    Reglamento de Membresía de Club Catacaos
-                  </Link>{' '}
-                  (v{REGLAMENTO_VERSION}). *
-                </span>
-              </label>
-
-              <button
-                type="submit"
-                disabled={enviandoPago || subiendoVoucher || !aceptoReglamento}
-                className="w-full rounded-xl bg-teal-400 py-3 text-sm font-bold text-slate-950 hover:bg-teal-300 disabled:opacity-50"
-              >
-                {enviandoPago
-                  ? 'ENVIANDO VOUCHER...'
-                  : planSeleccionado === '365d'
-                    ? 'PAGAR PLAN ANUAL 365 DÍAS (S/. 50)'
-                    : 'PAGAR PLAN 15 DÍAS (S/. 5)'}
-              </button>
-
-              {error && (
-                <div
-                  role="alert"
-                  className="rounded-xl border border-rose-500/40 bg-rose-950/70 px-4 py-3 text-xs text-rose-200"
-                >
-                  {error}
-                </div>
-              )}
-
-              {avisoPago && (
-                <div
-                  role="status"
-                  className="rounded-xl border border-emerald-500/40 bg-emerald-950/70 px-4 py-3 text-xs text-emerald-200"
-                >
-                  {avisoPago}
-                </div>
-              )}
-            </form>
+            )}
           </section>
-        )}
-
-        <section className="mx-auto max-w-xl space-y-3 rounded-2xl border border-slate-800 bg-[#111c23] p-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-bold uppercase tracking-wide text-slate-300">
-              Verificar otro código (solo consulta)
-            </h2>
-            <button
-              type="button"
-              onClick={() => void cargarMiCarnet(miCodigo)}
-              className="text-[11px] text-teal-300 hover:underline"
-            >
-              Refrescar estado
-            </button>
-          </div>
-
-          <form onSubmit={consultarOtroCodigo} className="flex gap-2">
-            <input
-              value={codigoConsulta}
-              onChange={(e) => setCodigoConsulta(e.target.value.toUpperCase())}
-              placeholder="Ej. CC-37901"
-              className="flex-1 rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-xs uppercase outline-none focus:border-teal-400"
-            />
-            <button
-              type="submit"
-              disabled={consultando}
-              className="rounded-xl border border-slate-600 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:border-teal-400"
-            >
-              {consultando ? 'Buscando...' : 'Consultar'}
-            </button>
-          </form>
-
-          {resultadoConsulta && (
-            <div className="space-y-1 rounded-xl border border-slate-800 bg-[#0b1318] p-3 text-xs">
-              <div className="flex items-center justify-between">
-                <strong className="text-white">{resultadoConsulta.codigo}</strong>
-                <span
-                  className={
-                    resultadoConsulta.vigente
-                      ? 'font-semibold text-emerald-300'
-                      : 'font-semibold text-amber-300'
-                  }
-                >
-                  {resultadoConsulta.vigente ? 'Vigente' : 'No vigente'}
-                </span>
-              </div>
-              {typeof resultadoConsulta.dias_restantes === 'number' && (
-                <p className="text-slate-400">{resultadoConsulta.dias_restantes} día(s) restantes</p>
-              )}
-            </div>
-          )}
-        </section>
-      </div>
-    </main>
+        </div>
+      </main>
+    </div>
   );
 }
