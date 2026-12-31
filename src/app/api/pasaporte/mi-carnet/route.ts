@@ -1,22 +1,49 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from '@/lib/auth';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
 
-function calcularVigencia(venceEn: string | null | undefined, activo: unknown) {
-  if (!activo || !venceEn) {
-    return { vigente: false, vencido: false, diasRestantes: null as number | null };
+type PagoRow = {
+  id?: string | null;
+  estado?: string | null;
+  referencia_id?: string | null;
+  monto?: number | null;
+  plan_vigencia?: string | null;
+  observaciones?: string | Record<string, unknown> | null;
+  creado_en?: string | null;
+  created_at?: string | null;
+};
+
+type PaseRow = {
+  codigo?: string | null;
+  estado?: string | null;
+  plan_vigencia?: string | null;
+  vence_en?: string | null;
+  categoria_miembro?: string | null;
+  numero_fundador?: number | null;
+  created_at?: string | null;
+};
+
+function normalizarCodigo(raw: string | null | undefined): string {
+  return String(raw ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, '-');
+}
+
+function extraerNombreObservaciones(raw: unknown): string | null {
+  if (!raw) return null;
+  try {
+    const obj = typeof raw === 'string' ? (JSON.parse(raw) as unknown) : raw;
+    if (obj && typeof obj === 'object') {
+      const record = obj as Record<string, unknown>;
+      for (const clave of ['nombre', 'titular', 'nombre_completo']) {
+        const val = String(record[clave] ?? '').trim();
+        if (val) return val;
+      }
+    }
+  } catch {
+    // Ignorar si observaciones no es JSON válido
   }
-  const ms = new Date(venceEn).getTime();
-  if (!Number.isFinite(ms)) {
-    return { vigente: false, vencido: false, diasRestantes: null as number | null };
-  }
-  const diff = ms - Date.now();
-  const dias = Math.max(0, Math.ceil(diff / (1000 * 60 * 60 * 24)));
-  return {
-    vigente: diff > 0,
-    vencido: diff <= 0,
-    diasRestantes: dias,
-  };
+  return null;
 }
 
 export async function GET(req: NextRequest) {
@@ -28,77 +55,115 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const session = await getServerSession().catch(() => null);
-  const codigoParam = new URL(req.url).searchParams.get('codigo')?.trim().toUpperCase();
+  const codigoParam = normalizarCodigo(req.nextUrl.searchParams.get('codigo'));
+  let usuarioId: string | null = null;
+  let usuarioEmail: string | null = null;
+  let usuarioNombre: string | null = null;
 
-  let pase: Record<string, unknown> | null = null;
+  const authHeader = req.headers.get('authorization');
+  if (authHeader?.toLowerCase().startsWith('bearer ')) {
+    const token = authHeader.slice(7).trim();
+    if (token) {
+      const { data: authData } = await supabase.auth.getUser(token);
+      if (authData?.user) {
+        usuarioId = authData.user.id;
+        usuarioEmail = authData.user.email ?? null;
+        const meta = (authData.user.user_metadata ?? {}) as Record<string, unknown>;
+        const metaNombre = String(meta.full_name ?? meta.name ?? '').trim();
+        usuarioNombre = metaNombre || null;
+      }
+    }
+  }
 
-  if (session?.userId) {
-    const { data } = await supabase
+  // Buscar último pago en pagos_conciliacion por referencia_id o user_id
+  let ultimoPago: PagoRow | null = null;
+  if (codigoParam) {
+    const { data: pagosPorCodigo } = await supabase
+      .from('pagos_conciliacion')
+      .select('id, estado, referencia_id, monto, plan_vigencia, observaciones, creado_en')
+      .ilike('referencia_id', codigoParam)
+      .order('creado_en', { ascending: false })
+      .limit(1);
+
+    if (Array.isArray(pagosPorCodigo) && pagosPorCodigo.length > 0) {
+      ultimoPago = pagosPorCodigo[0] as PagoRow;
+    }
+  }
+
+  if (!ultimoPago && usuarioId) {
+    const { data: pagosPorUsuario } = await supabase
+      .from('pagos_conciliacion')
+      .select('id, estado, referencia_id, monto, plan_vigencia, observaciones, creado_en')
+      .eq('user_id', usuarioId)
+      .order('creado_en', { ascending: false })
+      .limit(1);
+
+    if (Array.isArray(pagosPorUsuario) && pagosPorUsuario.length > 0) {
+      ultimoPago = pagosPorUsuario[0] as PagoRow;
+    }
+  }
+
+  const codigoEfectivo = normalizarCodigo(codigoParam || ultimoPago?.referencia_id);
+  let paseRow: PaseRow | null = null;
+
+  if (codigoEfectivo) {
+    const { data: pases } = await supabase
       .from('pases_qr')
       .select('*')
-      .eq('user_id', session.userId)
-      .order('vence_en', { ascending: false, nullsFirst: false })
-      .limit(1)
-      .maybeSingle();
-    pase = (data as Record<string, unknown> | null) ?? null;
+      .ilike('codigo', codigoEfectivo)
+      .limit(1);
+
+    if (Array.isArray(pases) && pases.length > 0) {
+      paseRow = pases[0] as PaseRow;
+    }
   }
 
-  if (!pase && codigoParam) {
-    const { data } = await supabase
-      .from('pases_qr')
-      .select('*')
-      .eq('codigo', codigoParam)
-      .maybeSingle();
-    pase = (data as Record<string, unknown> | null) ?? null;
-  }
+  const nombreDesdePago = extraerNombreObservaciones(ultimoPago?.observaciones);
+  const nombreResuelto = nombreDesdePago || usuarioNombre || null;
 
-  let ultimoPago: Record<string, unknown> | null = null;
-  if (session?.userId) {
-    const { data } = await supabase
-      .from('pagos_conciliacion')
-      .select('id, tipo, estado, referencia_id, monto, plan_vigencia, vigencia_dias, voucher_url, observaciones, creado_en')
-      .eq('user_id', session.userId)
-      .order('creado_en', { ascending: false, nullsFirst: false })
-      .limit(1)
-      .maybeSingle();
-    ultimoPago = (data as Record<string, unknown> | null) ?? null;
-  }
-
-  if (!ultimoPago && codigoParam) {
-    const { data } = await supabase
-      .from('pagos_conciliacion')
-      .select('id, tipo, estado, referencia_id, monto, plan_vigencia, vigencia_dias, voucher_url, observaciones, creado_en')
-      .eq('referencia_id', codigoParam)
-      .order('creado_en', { ascending: false, nullsFirst: false })
-      .limit(1)
-      .maybeSingle();
-    ultimoPago = (data as Record<string, unknown> | null) ?? null;
-  }
-
-  const estadoVigencia = pase
-    ? calcularVigencia(pase.vence_en as string | null, pase.activo)
-    : { vigente: false, vencido: false, diasRestantes: null };
+  const venceEn = paseRow?.vence_en ?? null;
+  const venceMs = venceEn ? Date.parse(venceEn) : NaN;
+  const ahoraMs = Date.now();
+  const vigente = Boolean(
+    paseRow?.codigo &&
+      String(paseRow.estado ?? 'activo').toLowerCase() !== 'vencido' &&
+      (!Number.isFinite(venceMs) || venceMs > ahoraMs)
+  );
+  const diasRestantes =
+    Number.isFinite(venceMs) ? Math.max(0, Math.ceil((venceMs - ahoraMs) / 86_400_000)) : null;
 
   return NextResponse.json({
     ok: true,
-    autenticado: Boolean(session?.userId),
-    usuario: session
-      ? { id: session.userId, email: session.email, nombre: session.nombre, rol: session.rol }
-      : null,
-    pase: pase
+    autenticado: Boolean(usuarioId),
+    usuario: {
+      id: usuarioId,
+      email: usuarioEmail,
+      nombre: usuarioNombre,
+    },
+    ultimo_pago: ultimoPago
       ? {
-          codigo: String(pase.codigo ?? ''),
-          tipo_pase: pase.tipo_pase ?? 'socio',
-          plan_vigencia: pase.plan_vigencia ?? '15d',
-          activado_en: pase.activado_en ?? null,
-          vence_en: pase.vence_en ?? null,
-          activo: Boolean(pase.activo),
-          vigente: estadoVigencia.vigente,
-          vencido: estadoVigencia.vencido,
-          dias_restantes: estadoVigencia.diasRestantes,
+          id: ultimoPago.id ?? '',
+          estado: ultimoPago.estado ?? 'pendiente',
+          referencia_id: ultimoPago.referencia_id ?? null,
+          monto: ultimoPago.monto ?? null,
+          plan_vigencia: ultimoPago.plan_vigencia ?? null,
         }
       : null,
-    ultimo_pago: ultimoPago,
+    pase: paseRow?.codigo
+      ? {
+          codigo: normalizarCodigo(paseRow.codigo),
+          estado: paseRow.estado ?? 'activo',
+          vigente,
+          activo: vigente,
+          vencido: Boolean(Number.isFinite(venceMs) && venceMs <= ahoraMs),
+          plan_vigencia: paseRow.plan_vigencia ?? ultimoPago?.plan_vigencia ?? '15d',
+          vence_en: venceEn,
+          dias_restantes: diasRestantes,
+          categoria_miembro: paseRow.categoria_miembro ?? null,
+          numero_fundador: paseRow.numero_fundador ?? null,
+          titular: nombreResuelto,
+          nombre: nombreResuelto,
+        }
+      : null,
   });
 }
