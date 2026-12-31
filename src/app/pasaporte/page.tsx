@@ -36,24 +36,15 @@ const TITULAR_COBRO = 'E. Nogrovejo';
 const METODO_COBRO = 'Plin / Yape a Otros Bancos - Banco Dale';
 const REGLAMENTO_VERSION = '1.0';
 
+// Solo acciones operativas y sociales de uso frecuente en la oficina del miembro.
+// Reglamento y cuenta viven en /perfil y en el pie discreto.
 const MODULOS_MIEMBRO = [
-  { href: '/beneficios', titulo: 'Beneficios', detalle: 'Ofertas activas', icono: '🏷️' },
-  { href: '/comunidad', titulo: 'Comunidad', detalle: 'Fundadores 1–100', icono: '🏛️' },
+  { href: '/beneficios', titulo: 'Beneficios', detalle: 'Descuentos en caja', icono: '🏷️' },
   { href: '/experiencias', titulo: 'Experiencias', detalle: 'Rutas y sellos', icono: '🧭' },
-  { href: '/agenda', titulo: 'Agenda', detalle: 'Eventos y fechas', icono: '📅' },
+  { href: '/agenda', titulo: 'Agenda', detalle: 'Eventos y áreas', icono: '📅' },
+  { href: '/comunidad', titulo: 'Comunidad', detalle: 'Fundadores 1–100', icono: '🏛️' },
   { href: '/perfil?tab=familiar', titulo: 'Familiar', detalle: 'Núcleo y titular', icono: '👨‍👩‍👧' },
-  { href: '/perfil', titulo: 'Perfil', detalle: 'Cuenta y vigencia', icono: '🪪' },
-  { href: '/agenda?area=social', titulo: 'Social', detalle: 'Brigadas y ayuda', icono: '🤝' },
-  { href: '/agenda?area=cultura', titulo: 'Cultura', detalle: 'Arte y tradición', icono: '🎭' },
-  { href: '/agenda?area=deporte', titulo: 'Deporte', detalle: 'Torneos y rutas', icono: '🏃' },
-  { href: '/agenda?area=empresarial', titulo: 'Empresarial', detalle: 'Networking', icono: '💼' },
-  { href: '/', titulo: 'Directorio', detalle: 'Aliados del club', icono: '⚡' },
-  {
-    href: '/reglamento',
-    titulo: 'Reglamento',
-    detalle: `Normas v${REGLAMENTO_VERSION}`,
-    icono: '📜',
-  },
+  { href: '/', titulo: 'Directorio', detalle: 'Negocios aliados', icono: '⚡' },
 ] as const;
 
 function normalizarCodigo(raw: string): string {
@@ -371,7 +362,7 @@ export default function PasaportePage() {
           </section>
         ) : vigente && miCarnet?.codigo && miQrUrl ? (
           <>
-            {/* Wallet Card Internacional: Identidad arriba, QR en el centro, metadata abajo */}
+            {/* Wallet Card: Identidad arriba, QR centrado, vigencia abajo */}
             <section className="relative overflow-hidden rounded-3xl border border-emerald-400/30 bg-gradient-to-br from-[#0c3b2e] via-[#0f2430] to-[#0b1318] p-6 shadow-2xl shadow-black/45 sm:p-8">
               <div className="flex flex-col gap-6">
                 <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/10 pb-4">
@@ -453,7 +444,7 @@ export default function PasaportePage() {
               </div>
             </section>
 
-            {/* Oficina del Miembro */}
+            {/* Oficina del Miembro: 6 funciones esenciales sin ruido normativo */}
             <section className="space-y-4 rounded-3xl border border-slate-800 bg-[#111c23] p-5 sm:p-6">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
                 <div className="flex items-center gap-3">
@@ -465,20 +456,20 @@ export default function PasaportePage() {
                       Oficina del Miembro
                     </p>
                     <h3 className="text-base font-bold text-white">
-                      Accesos directos de tu membresía
+                      Funciones de tu membresía
                     </h3>
                   </div>
                 </div>
 
                 <Link
-                  href="/beneficios"
-                  className="rounded-xl bg-emerald-400 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-emerald-300"
+                  href="/perfil"
+                  className="rounded-xl border border-slate-700 bg-[#0b1318] px-3.5 py-2 text-xs font-semibold text-slate-200 hover:border-teal-400/60"
                 >
-                  🏷️ Beneficios
+                  Configurar perfil
                 </Link>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 {MODULOS_MIEMBRO.map((mod) => (
                   <Link
                     key={`${mod.href}-${mod.titulo}`}
@@ -496,6 +487,22 @@ export default function PasaportePage() {
                     </div>
                   </Link>
                 ))}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-3 text-[11px] text-slate-400">
+                <span>
+                  Normas y términos disponibles en{' '}
+                  <Link href="/perfil" className="text-teal-300 hover:underline">
+                    Mi Perfil
+                  </Link>
+                  .
+                </span>
+                <Link
+                  href="/reglamento"
+                  className="font-medium text-slate-300 underline-offset-2 hover:text-teal-300 hover:underline"
+                >
+                  Reglamento v{REGLAMENTO_VERSION}
+                </Link>
               </div>
             </section>
           </>
