@@ -31,6 +31,9 @@ export type BeneficioComercio = {
   titulo: string;
   descripcion?: string | null;
   descuento_pct: number;
+  etiqueta_beneficio?: string | null;
+  precio_normal?: number | null;
+  precio_miembro?: number | null;
   imagen_url?: string | null;
   tipo?: TipoPublicacion | string | null;
   areas?: string[] | null;
@@ -71,6 +74,20 @@ function toDatetimeLocal(iso?: string | null): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function resumenInsignia(item: BeneficioComercio): string {
+  const etiqueta = item.etiqueta_beneficio?.trim();
+  if (etiqueta) return etiqueta;
+  if (
+    item.precio_normal != null &&
+    item.precio_miembro != null &&
+    Number(item.precio_normal) > 0
+  ) {
+    return `S/ ${Number(item.precio_normal).toFixed(2)} → S/ ${Number(item.precio_miembro).toFixed(2)}`;
+  }
+  if (Number(item.descuento_pct) > 0) return `${item.descuento_pct}% dto.`;
+  return 'Beneficio Club';
+}
+
 export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps) {
   const [beneficios, setBeneficios] = useState<BeneficioComercio[]>([]);
   const [cargando, setCargando] = useState(true);
@@ -82,7 +99,10 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
   const [editandoId, setEditandoId] = useState<string | null>(null);
   const [titulo, setTitulo] = useState('');
   const [descripcion, setDescripcion] = useState('');
-  const [descuentoPct, setDescuentoPct] = useState('10');
+  const [etiquetaBeneficio, setEtiquetaBeneficio] = useState('');
+  const [precioNormal, setPrecioNormal] = useState('');
+  const [precioMiembro, setPrecioMiembro] = useState('');
+  const [descuentoPct, setDescuentoPct] = useState('0');
   const [imagenUrl, setImagenUrl] = useState('');
   const [tipo, setTipo] = useState<TipoPublicacion>('beneficio');
   const [areas, setAreas] = useState<string[]>(['beneficios']);
@@ -128,7 +148,10 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
     setEditandoId(null);
     setTitulo('');
     setDescripcion('');
-    setDescuentoPct('10');
+    setEtiquetaBeneficio('');
+    setPrecioNormal('');
+    setPrecioMiembro('');
+    setDescuentoPct('0');
     setImagenUrl('');
     setTipo('beneficio');
     setAreas(['beneficios']);
@@ -143,7 +166,10 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
     setEditandoId(item.id);
     setTitulo(item.titulo);
     setDescripcion(item.descripcion || '');
-    setDescuentoPct(String(item.descuento_pct ?? 10));
+    setEtiquetaBeneficio(item.etiqueta_beneficio || '');
+    setPrecioNormal(item.precio_normal != null ? String(item.precio_normal) : '');
+    setPrecioMiembro(item.precio_miembro != null ? String(item.precio_miembro) : '');
+    setDescuentoPct(String(item.descuento_pct ?? 0));
     setImagenUrl(item.imagen_url || '');
     setTipo(TIPOS_PUBLICACION.some((t) => t.id === tipoItem) ? tipoItem : 'beneficio');
     setAreas(normalizarAreas(item.areas, tipoItem));
@@ -208,8 +234,21 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
       return;
     }
 
+    const normalNum = precioNormal.trim() ? Number(precioNormal) : null;
+    const miembroNum = precioMiembro.trim() ? Number(precioMiembro) : null;
+    let pct = Math.min(100, Math.max(0, Number(descuentoPct) || 0));
+    if (
+      pct === 0 &&
+      normalNum !== null &&
+      miembroNum !== null &&
+      normalNum > 0 &&
+      miembroNum >= 0 &&
+      miembroNum <= normalNum
+    ) {
+      pct = Math.round(((normalNum - miembroNum) / normalNum) * 100);
+    }
+
     const areasFinales = normalizarAreas(areas, tipo);
-    const pct = Math.min(100, Math.max(0, Number(descuentoPct) || 0));
     const cupoNum = cupo.trim() ? Math.max(0, Number(cupo) || 0) : null;
     const fechaIso =
       enAgenda && fechaEvento.trim() ? new Date(fechaEvento).toISOString() : null;
@@ -220,6 +259,9 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
       const payloadBase = {
         titulo: tituloLimpio,
         descripcion: descripcion.trim(),
+        etiqueta_beneficio: etiquetaBeneficio.trim() || null,
+        precio_normal: normalNum,
+        precio_miembro: miembroNum,
         descuento_pct: pct,
         imagen_url: imagenUrl.trim() || null,
         tipo,
@@ -338,13 +380,13 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
           {editandoId ? 'Editar publicación' : 'Nueva publicación'}
         </p>
 
-        <div className="grid gap-3 sm:grid-cols-4">
+        <div className="grid gap-3 sm:grid-cols-3">
           <div className="sm:col-span-2">
             <label className="mb-1 block text-xs text-slate-300">Título *</label>
             <input
               value={titulo}
               onChange={(e) => setTitulo(e.target.value)}
-              placeholder="Ej. Gira familiar a Narihualá o Seco + chicha"
+              placeholder="Ej. Gira familiar a Narihualá o Leche de tigre de cortesía"
               required
               className="w-full rounded-xl border border-slate-700 bg-[#111c23] px-3 py-2 text-sm text-white outline-none focus:border-teal-400"
             />
@@ -364,15 +406,72 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
               ))}
             </select>
           </div>
+        </div>
 
+        <div className="grid gap-3 sm:grid-cols-4">
+          <div className="sm:col-span-2">
+            <label className="mb-1 block text-xs text-slate-300">
+              Beneficio visible (texto libre)
+            </label>
+            <input
+              value={etiquetaBeneficio}
+              onChange={(e) => setEtiquetaBeneficio(e.target.value)}
+              placeholder="Ej. De S/ 20 a S/ 15 · 2x1 · Cortesía 100 primeros"
+              className="w-full rounded-xl border border-slate-700 bg-[#111c23] px-3 py-2 text-sm text-white outline-none focus:border-teal-400"
+            />
+          </div>
           <div>
-            <label className="mb-1 block text-xs text-slate-300">Descuento (%)</label>
+            <label className="mb-1 block text-xs text-slate-300">
+              Precio normal (S/)
+            </label>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={precioNormal}
+              onChange={(e) => setPrecioNormal(e.target.value)}
+              placeholder="Opcional"
+              className="w-full rounded-xl border border-slate-700 bg-[#111c23] px-3 py-2 text-sm text-white outline-none focus:border-teal-400"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs text-slate-300">
+              Precio miembro (S/)
+            </label>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={precioMiembro}
+              onChange={(e) => setPrecioMiembro(e.target.value)}
+              placeholder="Opcional"
+              className="w-full rounded-xl border border-slate-700 bg-[#111c23] px-3 py-2 text-sm text-white outline-none focus:border-teal-400"
+            />
+          </div>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-4">
+          <div>
+            <label className="mb-1 block text-xs text-slate-300">
+              Descuento % (opcional)
+            </label>
             <input
               type="number"
               min="0"
               max="100"
               value={descuentoPct}
               onChange={(e) => setDescuentoPct(e.target.value)}
+              className="w-full rounded-xl border border-slate-700 bg-[#111c23] px-3 py-2 text-sm text-white outline-none focus:border-teal-400"
+            />
+          </div>
+          <div className="sm:col-span-3">
+            <label className="mb-1 block text-xs text-slate-300">
+              Condiciones / descripción
+            </label>
+            <input
+              value={descripcion}
+              onChange={(e) => setDescripcion(e.target.value)}
+              placeholder="Ej. Solo martes a jueves con Carnet QR vigente"
               className="w-full rounded-xl border border-slate-700 bg-[#111c23] px-3 py-2 text-sm text-white outline-none focus:border-teal-400"
             />
           </div>
@@ -401,18 +500,6 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
               );
             })}
           </div>
-        </div>
-
-        <div>
-          <label className="mb-1 block text-xs text-slate-300">
-            Condiciones / descripción
-          </label>
-          <input
-            value={descripcion}
-            onChange={(e) => setDescripcion(e.target.value)}
-            placeholder="Detalle de la promoción, ruta, taller o convocatoria"
-            className="w-full rounded-xl border border-slate-700 bg-[#111c23] px-3 py-2 text-sm text-white outline-none focus:border-teal-400"
-          />
         </div>
 
         <div className="space-y-3 rounded-xl border border-slate-800 bg-[#111c23] p-3">
@@ -542,7 +629,7 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
                     <div className="flex flex-wrap items-center gap-2">
                       <strong className="text-sm text-white">{item.titulo}</strong>
                       <span className="rounded-full border border-teal-400/35 bg-teal-500/10 px-2 py-0.5 text-[10px] font-semibold text-teal-200">
-                        {item.descuento_pct}% dto.
+                        {resumenInsignia(item)}
                       </span>
                       {item.en_agenda && (
                         <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
