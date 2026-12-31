@@ -10,13 +10,6 @@ import { GestorBeneficios } from '@/components/GestorBeneficios';
 
 type Tab = 'beneficios' | 'planes' | 'historial' | 'cuenta' | 'referidos';
 type NivelComercial = 'basico' | 'destacado' | 'patrocinador';
-type AreaClub =
-  | 'beneficios'
-  | 'social'
-  | 'cultura'
-  | 'deporte'
-  | 'empresarial'
-  | 'turismo';
 
 type CanjeItem = {
   id: string;
@@ -41,7 +34,6 @@ type EstadoComercio = {
   verificado?: boolean | null;
   estado_pago?: string | null;
   nivel_comercial?: NivelComercial | null;
-  area_principal?: AreaClub | null;
   plan_vigencia?: '15d' | '365d' | null;
   vence_en?: string | null;
 };
@@ -205,10 +197,9 @@ function ValidarContenido() {
   const [idRapido, setIdRapido] = useState('');
   const [referidoPor, setReferidoPor] = useState('');
 
-  // Formulario de afiliación (Básico gratis por defecto)
+  // Formulario de afiliación (Básico gratis por defecto, sin Área del Club)
   const [afilNombre, setAfilNombre] = useState('');
   const [afilRubro, setAfilRubro] = useState('picanteria');
-  const [afilArea, setAfilArea] = useState<AreaClub>('beneficios');
   const [afilPlan, setAfilPlan] = useState<NivelComercial>('basico');
   const [afilWhatsapp, setAfilWhatsapp] = useState('');
   const [afilVoucherUrl, setAfilVoucherUrl] = useState('');
@@ -427,7 +418,7 @@ function ValidarContenido() {
         body: JSON.stringify({
           nombre: afilNombre.trim(),
           rubro: afilRubro,
-          area_principal: afilArea,
+          area_principal: 'beneficios',
           nivel_comercial: afilPlan,
           es_destacado: false,
           whatsapp: afilWhatsapp.trim() || null,
@@ -607,7 +598,7 @@ function ValidarContenido() {
         <main className="mx-auto max-w-5xl space-y-6 px-4 pt-6 pb-24">
           <HeaderInicio />
 
-          <div className="mx-auto max-w-xl space-y-5">
+          <div className="mx-auto max-w-3xl space-y-5">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <span className="inline-flex items-center gap-2 rounded-full border border-teal-400/40 bg-teal-500/10 px-3 py-1 text-[11px] font-semibold text-teal-200">
@@ -615,11 +606,11 @@ function ValidarContenido() {
                 </span>
                 <h2 className="mt-2 text-2xl font-bold">
                   {recientes.length > 0
-                    ? 'Abre tu panel o suma otro negocio'
+                    ? 'Abre tu panel o afilia otro negocio'
                     : 'Únete gratis como Negocio Aliado'}
                 </h2>
                 <p className="mt-1 text-xs text-slate-400">
-                  El ingreso básico es gratuito. Si deseas más alcance, puedes elegir Destacado o Patrocinador.
+                  El ingreso básico es gratuito. Revisa lo que incluye cada plan y registra tu comercio.
                 </p>
               </div>
               {comercioEstado && (
@@ -631,6 +622,41 @@ function ValidarContenido() {
                   Volver a mi panel
                 </button>
               )}
+            </div>
+
+            {/* Tarjetas descriptivas de planes (estilo /afiliar) */}
+            <div className="grid gap-3 sm:grid-cols-3">
+              {(['basico', 'destacado', 'patrocinador'] as const).map((plan) => {
+                const info = PLANES_COMERCIALES[plan];
+                const seleccionado = afilPlan === plan;
+                return (
+                  <button
+                    key={plan}
+                    type="button"
+                    onClick={() => setAfilPlan(plan)}
+                    className={`flex flex-col justify-between rounded-2xl border p-4 text-left text-xs transition ${
+                      seleccionado
+                        ? 'border-emerald-400/70 bg-emerald-950/25'
+                        : 'border-slate-800 bg-[#111c23] hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="space-y-2">
+                      <span className="inline-flex rounded-full border border-teal-400/30 bg-teal-500/10 px-2.5 py-0.5 text-[10px] font-semibold text-teal-200">
+                        {seleccionado ? 'Seleccionado' : info.badge}
+                      </span>
+                      <h3 className="text-sm font-bold text-white">{info.nombre}</h3>
+                      <p className="text-base font-extrabold text-teal-300">
+                        {info.precioLabel}
+                      </p>
+                      <ul className="space-y-1 pt-1 text-slate-300">
+                        {info.beneficios.map((b) => (
+                          <li key={b}>• {b}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
 
             <div className="space-y-3 rounded-2xl border border-teal-500/25 bg-[#111c23] p-4">
@@ -685,50 +711,35 @@ function ValidarContenido() {
               onSubmit={handleAfiliarSubmit}
               className="space-y-4 rounded-2xl border border-slate-800 bg-[#111c23] p-5"
             >
-              <h3 className="text-sm font-bold text-white">
-                Registrar un negocio nuevo
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-white">
+                  Registrar un negocio nuevo
+                </h3>
+                <span className="rounded-lg border border-teal-400/30 bg-teal-500/10 px-2.5 py-1 text-[11px] font-semibold text-teal-200">
+                  {PLANES_COMERCIALES[afilPlan].nombre} ·{' '}
+                  {PLANES_COMERCIALES[afilPlan].precioLabel}
+                </span>
+              </div>
+
               {referidoPor && (
                 <p className="rounded-lg border border-teal-500/30 bg-teal-500/10 px-3 py-2 text-[11px] text-teal-200">
                   Referido por: <strong>{referidoPor}</strong>
                 </p>
               )}
 
-              <div className="grid gap-2 sm:grid-cols-3">
-                {(['basico', 'destacado', 'patrocinador'] as const).map((plan) => (
-                  <button
-                    key={plan}
-                    type="button"
-                    onClick={() => setAfilPlan(plan)}
-                    className={`rounded-xl border p-3 text-left text-xs transition ${
-                      afilPlan === plan
-                        ? 'border-teal-400 bg-teal-500/15 text-white'
-                        : 'border-slate-700 bg-[#0b1318] text-slate-300'
-                    }`}
-                  >
-                    <p className="font-bold">
-                      {PLANES_COMERCIALES[plan].nombre.replace('Negocio ', '')}
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-teal-300">
-                      {PLANES_COMERCIALES[plan].precioLabel}
-                    </p>
-                  </button>
-                ))}
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs text-slate-300">
-                  Nombre del negocio *
-                </label>
-                <input
-                  value={afilNombre}
-                  onChange={(e) => setAfilNombre(e.target.value)}
-                  required
-                  className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm outline-none focus:border-teal-400"
-                />
-              </div>
-
               <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs text-slate-300">
+                    Nombre del negocio *
+                  </label>
+                  <input
+                    value={afilNombre}
+                    onChange={(e) => setAfilNombre(e.target.value)}
+                    required
+                    className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm outline-none focus:border-teal-400"
+                  />
+                </div>
+
                 <div>
                   <label className="mb-1 block text-xs text-slate-300">Rubro</label>
                   <select
@@ -743,24 +754,6 @@ function ValidarContenido() {
                     <option value="salud">Salud / Bienestar</option>
                     <option value="educacion">Educación</option>
                     <option value="otro">Otros servicios</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs text-slate-300">
-                    Área del Club
-                  </label>
-                  <select
-                    value={afilArea}
-                    onChange={(e) => setAfilArea(e.target.value as AreaClub)}
-                    className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-sm outline-none focus:border-teal-400"
-                  >
-                    <option value="beneficios">Beneficios</option>
-                    <option value="social">Social</option>
-                    <option value="cultura">Cultura</option>
-                    <option value="deporte">Deporte y Bienestar</option>
-                    <option value="empresarial">Empresarial</option>
-                    <option value="turismo">Turismo y Experiencias</option>
                   </select>
                 </div>
               </div>
@@ -812,8 +805,8 @@ function ValidarContenido() {
                 {enviandoAfiliacion
                   ? 'REGISTRANDO...'
                   : afilPlan === 'basico'
-                  ? 'REGISTRAR NEGOCIO GRATIS'
-                  : 'ENVIAR VOUCHER Y SOLICITAR PLAN'}
+                    ? 'REGISTRAR NEGOCIO GRATIS'
+                    : 'ENVIAR VOUCHER Y SOLICITAR PLAN'}
               </button>
             </form>
           </div>
