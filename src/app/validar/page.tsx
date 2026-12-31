@@ -217,8 +217,8 @@ function ValidarContenido() {
   const [tab, setTab] = useState<Tab>('beneficios');
   const [comercioId, setComercioId] = useState('');
   const [paseInfo, setPaseInfo] = useState<PaseInfo | null>(null);
-  const [descuentoPct] = useState('10');
   const [canjes, setCanjes] = useState<CanjeItem[]>([]);
+  const [activarCamaraSignal, setActivarCamaraSignal] = useState(0);
   const [copiado, setCopiado] = useState(false);
   const [copiadoPago, setCopiadoPago] = useState(false);
   const [aviso, setAviso] = useState<{ tipo: 'ok' | 'err'; texto: string } | null>(
@@ -544,6 +544,16 @@ function ValidarContenido() {
     }
   };
 
+  const activarCamaraQr = () => {
+    setActivarCamaraSignal((prev) => prev + 1);
+    const el = document.getElementById('scanner-qr-box');
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const btn = el?.querySelector('button');
+    if (btn instanceof HTMLButtonElement) {
+      btn.focus();
+    }
+  };
+
   const enlaceReferido =
     typeof window !== 'undefined'
       ? `${window.location.origin}/validar?ref=${encodeURIComponent(
@@ -565,7 +575,6 @@ function ValidarContenido() {
     }
   };
 
-  const pctNum = Math.min(50, Math.max(0, Number(descuentoPct) || 0));
   const nivelActual = (comercioEstado?.nivel_comercial || 'basico') as NivelComercial;
 
   const canjesDelMes = canjes.filter((c) => {
@@ -624,7 +633,6 @@ function ValidarContenido() {
               )}
             </div>
 
-            {/* Tarjetas descriptivas de planes (estilo /afiliar) */}
             <div className="grid gap-3 sm:grid-cols-3">
               {(['basico', 'destacado', 'patrocinador'] as const).map((plan) => {
                 const info = PLANES_COMERCIALES[plan];
@@ -953,17 +961,23 @@ function ValidarContenido() {
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="rounded-xl border border-slate-800 bg-[#0b1318] p-3.5 text-xs">
-                    <p className="text-slate-400">Descuento activo</p>
-                    <p className="mt-1 text-lg font-bold text-teal-300">
-                      {pctNum}% de descuento
-                    </p>
-                    <p className="mt-0.5 text-slate-400">
-                      Aplicable al mostrar Carnet QR vigente.
-                    </p>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={activarCamaraQr}
+                    className="flex flex-col items-start justify-between rounded-xl border border-teal-400/50 bg-teal-500/15 p-4 text-left transition hover:bg-teal-500/25"
+                  >
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-teal-200">
+                      Caja y validación
+                    </span>
+                    <span className="mt-1 text-base font-extrabold text-white">
+                      📷 Activar cámara QR
+                    </span>
+                    <span className="mt-0.5 text-[11px] text-teal-100/80">
+                      Escanea el carnet del socio para verificar o canjear.
+                    </span>
+                  </button>
 
-                  <div className="rounded-xl border border-slate-800 bg-[#0b1318] p-3.5 text-xs">
+                  <div className="rounded-xl border border-slate-800 bg-[#0b1318] p-4 text-xs">
                     <p className="text-slate-400">Canjes registrados este mes</p>
                     <p className="mt-1 text-lg font-bold text-white">
                       {canjesDelMes}
@@ -977,11 +991,13 @@ function ValidarContenido() {
 
               {comercioId && <GestorBeneficios comercioId={comercioId} />}
 
-              <QrScannerBox
-                onDetected={(code: string) => {
-                  void consultarPase(code);
-                }}
-              />
+              <div id="scanner-qr-box" data-camera-signal={activarCamaraSignal}>
+                <QrScannerBox
+                  onDetected={(code: string) => {
+                    void consultarPase(code);
+                  }}
+                />
+              </div>
 
               {paseInfo && (
                 <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/50 px-4 py-3 text-xs text-emerald-200">

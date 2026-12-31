@@ -1,6 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
 
+function normalizarImagenUrl(raw: unknown): string | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null) return null;
+  const val = String(raw).trim();
+  if (!val) return null;
+  if (val.startsWith('/') || /^https?:\/\//i.test(val)) {
+    return val;
+  }
+  return null;
+}
+
+function esErrorColumnaFaltante(mensaje: string | undefined): boolean {
+  if (!mensaje) return false;
+  const m = mensaje.toLowerCase();
+  return m.includes('imagen_url') && (m.includes('column') || m.includes('schema cache'));
+}
+
 export async function GET(req: NextRequest) {
   const supabase = getSupabaseAdmin();
   if (!supabase) {
@@ -13,18 +30,16 @@ export async function GET(req: NextRequest) {
   const comercioId = req.nextUrl.searchParams.get('comercio_id')?.trim() || '';
   const soloActivos = req.nextUrl.searchParams.get('activos') === '1';
 
-  if (!comercioId) {
-    return NextResponse.json(
-      { ok: false, error: 'El parámetro comercio_id es obligatorio.' },
-      { status: 400 }
-    );
-  }
-
   let query = supabase
     .from('comercios_beneficios')
     .select('*')
-    .eq('comercio_id', comercioId)
     .order('creado_en', { ascending: false });
+
+  if (comercioId) {
+    query = query.eq('comercio_id', comercioId);
+  } else {
+    query = query.limit(100);
+  }
 
   if (soloActivos) {
     query = query.eq('activo', true);
@@ -38,9 +53,38 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  const filas = Array.isArray(data) ? (data as Array<Record<string, unknown>>) : [];
+  const comercioIds = Array.from(
+    new Set(
+      filas
+        .map((row) => String(row.comercio_id ?? '').trim())
+        .filter(Boolean)
+    )
+  );
+
+  const nombresComercio = new Map<string, string>();
+  if (comercioIds.length > 0) {
+    const { data: comercios } = await supabase
+      .from('comercios')
+      .select('id, nombre')
+      .in('id', comercioIds);
+
+    if (Array.isArray(comercios)) {
+      for (const c of comercios as Array<{ id?: string; nombre?: string }>) {
+        if (c.id) nombresComercio.set(String(c.id), String(c.nombre ?? 'Negocio Aliado'));
+      }
+    }
+  }
+
+  const beneficios = filas.map((row) => ({
+    ...row,
+    comercio_nombre:
+      nombresComercio.get(String(row.comercio_id ?? '')) ?? 'Negocio Aliado',
+  }));
+
   return NextResponse.json({
     ok: true,
-    beneficios: data ?? [],
+    beneficios,
   });
 }
 
@@ -61,6 +105,7 @@ export async function POST(req: NextRequest) {
     100,
     Math.max(0, Number(body?.descuento_pct ?? 0) || 0)
   );
+  const imagenUrl = normalizarImagenUrl(body?.imagen_url) ?? null;
 
   if (!comercioId || !titulo) {
     return NextResponse.json(
@@ -69,17 +114,29 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { data, error } = await supabase
+  const payloadBase: Record<string, unknown> = {
+    comercio_id: comercioId,
+    titulo,
+    descripcion,
+    descuento_pct: descuentoPct,
+    activo: true,
+  };
+
+  let { data, error } = await supabase
     .from('comercios_beneficios')
-    .insert({
-      comercio_id: comercioId,
-      titulo,
-      descripcion,
-      descuento_pct: descuentoPct,
-      activo: true,
-    })
+    .insert({ ...payloadBase, imagen_url: imagenUrl })
     .select('*')
     .single();
+
+  if (error && esErrorColumnaFaltante(error.message)) {
+    const retry = await supabase
+      .from('comercios_beneficios')
+      .insert(payloadBase)
+      .select('*')
+      .single();
+    data = retry.data;
+    error = retry.error;
+  }
 
   if (error) {
     return NextResponse.json(
@@ -133,12 +190,29 @@ export async function PATCH(req: NextRequest) {
     updates.activo = body.activo;
   }
 
-  const { data, error } = await supabase
+  const imagenNormalizada = normalizarImagenUrl(body?.imagen_url);
+  if (imagenNormalizada !== undefined) {
+    updates.imagen_url = imagenNormalizada;
+  }
+
+  let { data, error } = await supabase
     .from('comercios_beneficios')
     .update(updates)
     .eq('id', id)
     .select('*')
     .single();
+
+  if (error && 'imagen_url' in updates && esErrorColumnaFaltante(error.message)) {
+    const { imagen_url: _omit, ...updatesSinFoto } = updates;
+    const retry = await supabase
+      .from('comercios_beneficios')
+      .update(updatesSinFoto)
+      .eq('id', id)
+      .select('*')
+      .single();
+    data = retry.data;
+    error = retry.error;
+  }
 
   if (error) {
     return NextResponse.json(

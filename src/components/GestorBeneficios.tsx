@@ -8,6 +8,7 @@ export type BeneficioComercio = {
   titulo: string;
   descripcion?: string | null;
   descuento_pct: number;
+  imagen_url?: string | null;
   activo: boolean;
   creado_en?: string;
 };
@@ -21,6 +22,7 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
   const [beneficios, setBeneficios] = useState<BeneficioComercio[]>([]);
   const [cargando, setCargando] = useState(true);
   const [guardando, setGuardando] = useState(false);
+  const [subiendoFoto, setSubiendoFoto] = useState(false);
   const [aviso, setAviso] = useState<{ tipo: 'ok' | 'err'; texto: string } | null>(
     null
   );
@@ -30,6 +32,7 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
   const [titulo, setTitulo] = useState('');
   const [descripcion, setDescripcion] = useState('');
   const [descuentoPct, setDescuentoPct] = useState('10');
+  const [imagenUrl, setImagenUrl] = useState('');
 
   const cargarBeneficios = useCallback(async () => {
     if (!comercioId) return;
@@ -69,6 +72,7 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
     setTitulo('');
     setDescripcion('');
     setDescuentoPct('10');
+    setImagenUrl('');
   };
 
   const iniciarEdicion = (item: BeneficioComercio) => {
@@ -76,7 +80,40 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
     setTitulo(item.titulo);
     setDescripcion(item.descripcion || '');
     setDescuentoPct(String(item.descuento_pct ?? 10));
+    setImagenUrl(item.imagen_url || '');
     setAviso(null);
+  };
+
+  const handleSubirFoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setAviso(null);
+    setSubiendoFoto(true);
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      form.append('tipo', 'beneficio');
+
+      const res = await fetch('/api/comercios/upload', {
+        method: 'POST',
+        body: form,
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.url) {
+        setAviso({
+          tipo: 'err',
+          texto: data?.error || 'No se pudo subir la foto del beneficio.',
+        });
+        return;
+      }
+      setImagenUrl(String(data.url));
+      setAviso({ tipo: 'ok', texto: 'Foto del beneficio lista.' });
+    } catch {
+      setAviso({ tipo: 'err', texto: 'Error de red al subir la foto.' });
+    } finally {
+      setSubiendoFoto(false);
+      e.target.value = '';
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -102,6 +139,7 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
             titulo: tituloLimpio,
             descripcion: descripcion.trim(),
             descuento_pct: pct,
+            imagen_url: imagenUrl.trim() || null,
           }),
         });
         const data = await res.json().catch(() => null);
@@ -122,6 +160,7 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
             titulo: tituloLimpio,
             descripcion: descripcion.trim(),
             descuento_pct: pct,
+            imagen_url: imagenUrl.trim() || null,
           }),
         });
         const data = await res.json().catch(() => null);
@@ -224,7 +263,10 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-3 rounded-xl border border-slate-800 bg-[#0b1318] p-4">
+      <form
+        onSubmit={handleSubmit}
+        className="space-y-3 rounded-xl border border-slate-800 bg-[#0b1318] p-4"
+      >
         <p className="text-xs font-bold uppercase tracking-wider text-teal-300">
           {editandoId ? 'Editar beneficio' : 'Nuevo beneficio'}
         </p>
@@ -266,10 +308,41 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
           />
         </div>
 
+        <div className="space-y-2 rounded-xl border border-slate-800 bg-[#111c23] p-3">
+          <label className="block text-xs font-semibold text-teal-200">
+            Foto del beneficio (se muestra en /beneficios)
+          </label>
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            onChange={(e) => void handleSubirFoto(e)}
+            className="w-full text-xs text-slate-300"
+          />
+          {subiendoFoto && (
+            <p className="text-[11px] text-slate-400">Subiendo foto...</p>
+          )}
+          {imagenUrl && (
+            <div className="flex items-center gap-3 pt-1">
+              <img
+                src={imagenUrl}
+                alt="Vista previa del beneficio"
+                className="h-16 w-24 rounded-lg border border-slate-700 object-cover"
+              />
+              <button
+                type="button"
+                onClick={() => setImagenUrl('')}
+                className="text-xs text-rose-300 hover:underline"
+              >
+                Quitar foto
+              </button>
+            </div>
+          )}
+        </div>
+
         <div className="flex flex-wrap gap-2">
           <button
             type="submit"
-            disabled={guardando}
+            disabled={guardando || subiendoFoto}
             className="rounded-xl bg-teal-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-teal-300 disabled:opacity-50"
           >
             {guardando
@@ -304,25 +377,34 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
               key={item.id}
               className="flex flex-wrap items-center justify-between gap-3 p-3.5 text-xs"
             >
-              <div className="space-y-0.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <strong className="text-sm text-white">{item.titulo}</strong>
-                  <span className="rounded-full border border-teal-400/35 bg-teal-500/10 px-2 py-0.5 text-[10px] font-semibold text-teal-200">
-                    {item.descuento_pct}% dto.
-                  </span>
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                      item.activo
-                        ? 'bg-emerald-500/15 text-emerald-300'
-                        : 'bg-slate-700/60 text-slate-400'
-                    }`}
-                  >
-                    {item.activo ? 'Activo' : 'Pausado'}
-                  </span>
-                </div>
-                {item.descripcion && (
-                  <p className="text-slate-400">{item.descripcion}</p>
+              <div className="flex items-center gap-3">
+                {item.imagen_url && (
+                  <img
+                    src={item.imagen_url}
+                    alt={item.titulo}
+                    className="h-12 w-16 rounded-lg border border-slate-700 object-cover"
+                  />
                 )}
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <strong className="text-sm text-white">{item.titulo}</strong>
+                    <span className="rounded-full border border-teal-400/35 bg-teal-500/10 px-2 py-0.5 text-[10px] font-semibold text-teal-200">
+                      {item.descuento_pct}% dto.
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        item.activo
+                          ? 'bg-emerald-500/15 text-emerald-300'
+                          : 'bg-slate-700/60 text-slate-400'
+                      }`}
+                    >
+                      {item.activo ? 'Activo' : 'Pausado'}
+                    </span>
+                  </div>
+                  {item.descripcion && (
+                    <p className="text-slate-400">{item.descripcion}</p>
+                  )}
+                </div>
               </div>
 
               <div className="flex items-center gap-2">
