@@ -2,6 +2,29 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+export const AREAS_CLUB = [
+  { id: 'beneficios', label: 'Beneficios (QR)' },
+  { id: 'experiencias', label: 'Experiencias / Rutas' },
+  { id: 'familia', label: 'Familia / Giras' },
+  { id: 'empresarial', label: 'Empresarial' },
+  { id: 'cultura', label: 'Cultura / Talleres' },
+  { id: 'deporte', label: 'Deporte' },
+  { id: 'social', label: 'Social / Brigadas' },
+  { id: 'comunidad', label: 'Comunidad / Noticias' },
+] as const;
+
+export const TIPOS_PUBLICACION = [
+  { id: 'beneficio', label: 'Beneficio / Promo' },
+  { id: 'experiencia', label: 'Gira / Paseo / Ruta' },
+  { id: 'taller', label: 'Taller / Exposición' },
+  { id: 'campeonato', label: 'Campeonato / Actividad física' },
+  { id: 'campana', label: 'Campaña / Voluntariado' },
+  { id: 'convocatoria', label: 'Convocatoria oficial' },
+  { id: 'noticia', label: 'Noticia / Contenido' },
+] as const;
+
+export type TipoPublicacion = (typeof TIPOS_PUBLICACION)[number]['id'];
+
 export type BeneficioComercio = {
   id: string;
   comercio_id: string;
@@ -9,6 +32,12 @@ export type BeneficioComercio = {
   descripcion?: string | null;
   descuento_pct: number;
   imagen_url?: string | null;
+  tipo?: TipoPublicacion | string | null;
+  areas?: string[] | null;
+  en_agenda?: boolean | null;
+  fecha_evento?: string | null;
+  lugar_evento?: string | null;
+  cupo?: number | null;
   activo: boolean;
   creado_en?: string;
 };
@@ -18,14 +47,36 @@ type GestorBeneficiosProps = {
   onChange?: (beneficios: BeneficioComercio[]) => void;
 };
 
+function normalizarAreas(raw: unknown, fallbackTipo?: string | null): string[] {
+  const validas = new Set<string>(AREAS_CLUB.map((a) => a.id));
+  const lista = Array.isArray(raw)
+    ? raw
+        .map((x) => String(x ?? '').trim().toLowerCase())
+        .filter((x) => validas.has(x))
+    : [];
+  if (lista.length > 0) return Array.from(new Set(lista));
+  if (fallbackTipo === 'experiencia') return ['experiencias', 'familia'];
+  if (fallbackTipo === 'taller') return ['cultura'];
+  if (fallbackTipo === 'campeonato') return ['deporte'];
+  if (fallbackTipo === 'campana') return ['social'];
+  if (fallbackTipo === 'convocatoria' || fallbackTipo === 'noticia') return ['comunidad'];
+  return ['beneficios'];
+}
+
+function toDatetimeLocal(iso?: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps) {
   const [beneficios, setBeneficios] = useState<BeneficioComercio[]>([]);
   const [cargando, setCargando] = useState(true);
   const [guardando, setGuardando] = useState(false);
   const [subiendoFoto, setSubiendoFoto] = useState(false);
-  const [aviso, setAviso] = useState<{ tipo: 'ok' | 'err'; texto: string } | null>(
-    null
-  );
+  const [aviso, setAviso] = useState<{ tipo: 'ok' | 'err'; texto: string } | null>(null);
 
   // Formulario crear / editar
   const [editandoId, setEditandoId] = useState<string | null>(null);
@@ -33,6 +84,12 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
   const [descripcion, setDescripcion] = useState('');
   const [descuentoPct, setDescuentoPct] = useState('10');
   const [imagenUrl, setImagenUrl] = useState('');
+  const [tipo, setTipo] = useState<TipoPublicacion>('beneficio');
+  const [areas, setAreas] = useState<string[]>(['beneficios']);
+  const [enAgenda, setEnAgenda] = useState(false);
+  const [fechaEvento, setFechaEvento] = useState('');
+  const [lugarEvento, setLugarEvento] = useState('');
+  const [cupo, setCupo] = useState('');
 
   const cargarBeneficios = useCallback(async () => {
     if (!comercioId) return;
@@ -47,7 +104,7 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
       if (!res.ok || !data?.ok) {
         setAviso({
           tipo: 'err',
-          texto: data?.error || 'No se pudieron cargar los beneficios.',
+          texto: data?.error || 'No se pudieron cargar las publicaciones.',
         });
         return;
       }
@@ -57,7 +114,7 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
       setBeneficios(lista);
       onChange?.(lista);
     } catch {
-      setAviso({ tipo: 'err', texto: 'Error de red al cargar beneficios.' });
+      setAviso({ tipo: 'err', texto: 'Error de red al cargar publicaciones.' });
     } finally {
       setCargando(false);
     }
@@ -73,15 +130,40 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
     setDescripcion('');
     setDescuentoPct('10');
     setImagenUrl('');
+    setTipo('beneficio');
+    setAreas(['beneficios']);
+    setEnAgenda(false);
+    setFechaEvento('');
+    setLugarEvento('');
+    setCupo('');
   };
 
   const iniciarEdicion = (item: BeneficioComercio) => {
+    const tipoItem = (item.tipo || 'beneficio') as TipoPublicacion;
     setEditandoId(item.id);
     setTitulo(item.titulo);
     setDescripcion(item.descripcion || '');
     setDescuentoPct(String(item.descuento_pct ?? 10));
     setImagenUrl(item.imagen_url || '');
+    setTipo(TIPOS_PUBLICACION.some((t) => t.id === tipoItem) ? tipoItem : 'beneficio');
+    setAreas(normalizarAreas(item.areas, tipoItem));
+    setEnAgenda(Boolean(item.en_agenda));
+    setFechaEvento(toDatetimeLocal(item.fecha_evento));
+    setLugarEvento(item.lugar_evento || '');
+    setCupo(item.cupo != null ? String(item.cupo) : '');
     setAviso(null);
+  };
+
+  const handleToggleArea = (areaId: string) => {
+    setAreas((prev) => {
+      const set = new Set(prev);
+      if (set.has(areaId)) {
+        set.delete(areaId);
+      } else {
+        set.add(areaId);
+      }
+      return Array.from(set);
+    });
   };
 
   const handleSubirFoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -102,12 +184,12 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
       if (!res.ok || !data?.url) {
         setAviso({
           tipo: 'err',
-          texto: data?.error || 'No se pudo subir la foto del beneficio.',
+          texto: data?.error || 'No se pudo subir la foto.',
         });
         return;
       }
       setImagenUrl(String(data.url));
-      setAviso({ tipo: 'ok', texto: 'Foto del beneficio lista.' });
+      setAviso({ tipo: 'ok', texto: 'Foto lista.' });
     } catch {
       setAviso({ tipo: 'err', texto: 'Error de red al subir la foto.' });
     } finally {
@@ -122,62 +204,56 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
 
     const tituloLimpio = titulo.trim();
     if (!tituloLimpio) {
-      setAviso({ tipo: 'err', texto: 'Ingresa un título para el beneficio.' });
+      setAviso({ tipo: 'err', texto: 'Ingresa un título para la publicación.' });
       return;
     }
 
+    const areasFinales = normalizarAreas(areas, tipo);
     const pct = Math.min(100, Math.max(0, Number(descuentoPct) || 0));
+    const cupoNum = cupo.trim() ? Math.max(0, Number(cupo) || 0) : null;
+    const fechaIso =
+      enAgenda && fechaEvento.trim() ? new Date(fechaEvento).toISOString() : null;
+
     setGuardando(true);
 
     try {
-      if (editandoId) {
-        const res = await fetch('/api/comercios/beneficios', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            id: editandoId,
-            titulo: tituloLimpio,
-            descripcion: descripcion.trim(),
-            descuento_pct: pct,
-            imagen_url: imagenUrl.trim() || null,
-          }),
+      const payloadBase = {
+        titulo: tituloLimpio,
+        descripcion: descripcion.trim(),
+        descuento_pct: pct,
+        imagen_url: imagenUrl.trim() || null,
+        tipo,
+        areas: areasFinales,
+        en_agenda: enAgenda,
+        fecha_evento: fechaIso,
+        lugar_evento: lugarEvento.trim() || null,
+        cupo: cupoNum,
+      };
+
+      const res = await fetch('/api/comercios/beneficios', {
+        method: editandoId ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          editandoId ? { id: editandoId, ...payloadBase } : { comercio_id: comercioId, ...payloadBase }
+        ),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        setAviso({
+          tipo: 'err',
+          texto: data?.error || 'No se pudo guardar la publicación.',
         });
-        const data = await res.json().catch(() => null);
-        if (!res.ok || !data?.ok) {
-          setAviso({
-            tipo: 'err',
-            texto: data?.error || 'No se pudo actualizar el beneficio.',
-          });
-          return;
-        }
-        setAviso({ tipo: 'ok', texto: 'Beneficio actualizado.' });
-      } else {
-        const res = await fetch('/api/comercios/beneficios', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            comercio_id: comercioId,
-            titulo: tituloLimpio,
-            descripcion: descripcion.trim(),
-            descuento_pct: pct,
-            imagen_url: imagenUrl.trim() || null,
-          }),
-        });
-        const data = await res.json().catch(() => null);
-        if (!res.ok || !data?.ok) {
-          setAviso({
-            tipo: 'err',
-            texto: data?.error || 'No se pudo crear el beneficio.',
-          });
-          return;
-        }
-        setAviso({ tipo: 'ok', texto: 'Beneficio agregado.' });
+        return;
       }
 
+      setAviso({
+        tipo: 'ok',
+        texto: editandoId ? 'Publicación actualizada.' : 'Publicación creada.',
+      });
       limpiarFormulario();
       await cargarBeneficios();
     } catch {
-      setAviso({ tipo: 'err', texto: 'Error de red al guardar el beneficio.' });
+      setAviso({ tipo: 'err', texto: 'Error de red al guardar.' });
     } finally {
       setGuardando(false);
     }
@@ -189,17 +265,11 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
       const res = await fetch('/api/comercios/beneficios', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          id: item.id,
-          activo: !item.activo,
-        }),
+        body: JSON.stringify({ id: item.id, activo: !item.activo }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.ok) {
-        setAviso({
-          tipo: 'err',
-          texto: data?.error || 'No se pudo cambiar el estado.',
-        });
+        setAviso({ tipo: 'err', texto: data?.error || 'No se pudo cambiar el estado.' });
         return;
       }
       await cargarBeneficios();
@@ -217,14 +287,11 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
       );
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.ok) {
-        setAviso({
-          tipo: 'err',
-          texto: data?.error || 'No se pudo eliminar el beneficio.',
-        });
+        setAviso({ tipo: 'err', texto: data?.error || 'No se pudo eliminar.' });
         return;
       }
       if (editandoId === id) limpiarFormulario();
-      setAviso({ tipo: 'ok', texto: 'Beneficio eliminado.' });
+      setAviso({ tipo: 'ok', texto: 'Publicación eliminada.' });
       await cargarBeneficios();
     } catch {
       setAviso({ tipo: 'err', texto: 'Error de red al eliminar.' });
@@ -236,10 +303,10 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-base font-bold text-white">
-            Catálogo de beneficios del negocio
+            Publicaciones y beneficios del negocio
           </h3>
           <p className="text-xs text-slate-400">
-            Crea, edita, pausa o elimina promociones para Miembros del Club.
+            Distribuye en una o varias áreas del club y decide si entra a la Agenda.
           </p>
         </div>
         <button
@@ -268,19 +335,34 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
         className="space-y-3 rounded-xl border border-slate-800 bg-[#0b1318] p-4"
       >
         <p className="text-xs font-bold uppercase tracking-wider text-teal-300">
-          {editandoId ? 'Editar beneficio' : 'Nuevo beneficio'}
+          {editandoId ? 'Editar publicación' : 'Nueva publicación'}
         </p>
 
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-4">
           <div className="sm:col-span-2">
             <label className="mb-1 block text-xs text-slate-300">Título *</label>
             <input
               value={titulo}
               onChange={(e) => setTitulo(e.target.value)}
-              placeholder="Ej. Seco de Chabelo + chicha de cortesía"
+              placeholder="Ej. Gira familiar a Narihualá o Seco + chicha"
               required
               className="w-full rounded-xl border border-slate-700 bg-[#111c23] px-3 py-2 text-sm text-white outline-none focus:border-teal-400"
             />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs text-slate-300">Tipo</label>
+            <select
+              value={tipo}
+              onChange={(e) => setTipo(e.target.value as TipoPublicacion)}
+              className="w-full rounded-xl border border-slate-700 bg-[#111c23] px-3 py-2 text-sm text-white outline-none focus:border-teal-400"
+            >
+              {TIPOS_PUBLICACION.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div>
@@ -296,6 +378,31 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
           </div>
         </div>
 
+        <div className="space-y-1.5">
+          <label className="block text-xs text-slate-300">
+            Áreas donde aparecerá (puedes elegir más de una)
+          </label>
+          <div className="flex flex-wrap gap-2">
+            {AREAS_CLUB.map((a) => {
+              const activa = areas.includes(a.id);
+              return (
+                <button
+                  key={a.id}
+                  type="button"
+                  onClick={() => handleToggleArea(a.id)}
+                  className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                    activa
+                      ? 'border-teal-400 bg-teal-500/20 text-teal-200'
+                      : 'border-slate-700 bg-[#111c23] text-slate-400 hover:border-slate-500'
+                  }`}
+                >
+                  {a.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         <div>
           <label className="mb-1 block text-xs text-slate-300">
             Condiciones / descripción
@@ -303,14 +410,60 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
           <input
             value={descripcion}
             onChange={(e) => setDescripcion(e.target.value)}
-            placeholder="Ej. Válido de martes a viernes presentando Carnet QR vigente"
+            placeholder="Detalle de la promoción, ruta, taller o convocatoria"
             className="w-full rounded-xl border border-slate-700 bg-[#111c23] px-3 py-2 text-sm text-white outline-none focus:border-teal-400"
           />
         </div>
 
+        <div className="space-y-3 rounded-xl border border-slate-800 bg-[#111c23] p-3">
+          <label className="flex items-center gap-2 text-xs font-semibold text-teal-200">
+            <input
+              type="checkbox"
+              checked={enAgenda}
+              onChange={(e) => setEnAgenda(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-600 accent-teal-400"
+            />
+            Publicar también en Agenda (solo para eventos con fecha o convocatoria)
+          </label>
+
+          {enAgenda && (
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">Fecha y hora</label>
+                <input
+                  type="datetime-local"
+                  value={fechaEvento}
+                  onChange={(e) => setFechaEvento(e.target.value)}
+                  className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-xs text-white outline-none focus:border-teal-400"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">Lugar</label>
+                <input
+                  value={lugarEvento}
+                  onChange={(e) => setLugarEvento(e.target.value)}
+                  placeholder="Ej. Huaca Narihualá, Catacaos"
+                  className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-xs text-white outline-none focus:border-teal-400"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">Cupo</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={cupo}
+                  onChange={(e) => setCupo(e.target.value)}
+                  placeholder="Opcional"
+                  className="w-full rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 text-xs text-white outline-none focus:border-teal-400"
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
         <div className="space-y-2 rounded-xl border border-slate-800 bg-[#111c23] p-3">
           <label className="block text-xs font-semibold text-teal-200">
-            Foto del beneficio (se muestra en /beneficios)
+            Foto de la publicación
           </label>
           <input
             type="file"
@@ -318,14 +471,12 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
             onChange={(e) => void handleSubirFoto(e)}
             className="w-full text-xs text-slate-300"
           />
-          {subiendoFoto && (
-            <p className="text-[11px] text-slate-400">Subiendo foto...</p>
-          )}
+          {subiendoFoto && <p className="text-[11px] text-slate-400">Subiendo foto...</p>}
           {imagenUrl && (
             <div className="flex items-center gap-3 pt-1">
               <img
                 src={imagenUrl}
-                alt="Vista previa del beneficio"
+                alt="Vista previa"
                 className="h-16 w-24 rounded-lg border border-slate-700 object-cover"
               />
               <button
@@ -348,8 +499,8 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
             {guardando
               ? 'GUARDANDO...'
               : editandoId
-              ? 'GUARDAR CAMBIOS'
-              : 'AGREGAR BENEFICIO'}
+                ? 'GUARDAR CAMBIOS'
+                : 'PUBLICAR'}
           </button>
 
           {editandoId && (
@@ -365,73 +516,91 @@ export function GestorBeneficios({ comercioId, onChange }: GestorBeneficiosProps
       </form>
 
       {cargando ? (
-        <p className="text-xs text-slate-400">Cargando beneficios...</p>
+        <p className="text-xs text-slate-400">Cargando publicaciones...</p>
       ) : beneficios.length === 0 ? (
         <p className="text-xs text-slate-400">
-          Aún no has registrado beneficios adicionales para este negocio.
+          Aún no has registrado publicaciones para este negocio.
         </p>
       ) : (
         <div className="divide-y divide-slate-800 rounded-xl border border-slate-800 bg-[#0b1318]">
-          {beneficios.map((item) => (
-            <div
-              key={item.id}
-              className="flex flex-wrap items-center justify-between gap-3 p-3.5 text-xs"
-            >
-              <div className="flex items-center gap-3">
-                {item.imagen_url && (
-                  <img
-                    src={item.imagen_url}
-                    alt={item.titulo}
-                    className="h-12 w-16 rounded-lg border border-slate-700 object-cover"
-                  />
-                )}
-                <div className="space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <strong className="text-sm text-white">{item.titulo}</strong>
-                    <span className="rounded-full border border-teal-400/35 bg-teal-500/10 px-2 py-0.5 text-[10px] font-semibold text-teal-200">
-                      {item.descuento_pct}% dto.
-                    </span>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                        item.activo
-                          ? 'bg-emerald-500/15 text-emerald-300'
-                          : 'bg-slate-700/60 text-slate-400'
-                      }`}
-                    >
-                      {item.activo ? 'Activo' : 'Pausado'}
-                    </span>
-                  </div>
-                  {item.descripcion && (
-                    <p className="text-slate-400">{item.descripcion}</p>
+          {beneficios.map((item) => {
+            const areasItem = normalizarAreas(item.areas, item.tipo);
+            return (
+              <div
+                key={item.id}
+                className="flex flex-wrap items-center justify-between gap-3 p-3.5 text-xs"
+              >
+                <div className="flex items-center gap-3">
+                  {item.imagen_url && (
+                    <img
+                      src={item.imagen_url}
+                      alt={item.titulo}
+                      className="h-12 w-16 rounded-lg border border-slate-700 object-cover"
+                    />
                   )}
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <strong className="text-sm text-white">{item.titulo}</strong>
+                      <span className="rounded-full border border-teal-400/35 bg-teal-500/10 px-2 py-0.5 text-[10px] font-semibold text-teal-200">
+                        {item.descuento_pct}% dto.
+                      </span>
+                      {item.en_agenda && (
+                        <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                          Agenda
+                        </span>
+                      )}
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          item.activo
+                            ? 'bg-emerald-500/15 text-emerald-300'
+                            : 'bg-slate-700/60 text-slate-400'
+                        }`}
+                      >
+                        {item.activo ? 'Activo' : 'Pausado'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {areasItem.map((a) => (
+                        <span
+                          key={a}
+                          className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300"
+                        >
+                          {a}
+                        </span>
+                      ))}
+                    </div>
+                    {item.descripcion && (
+                      <p className="text-slate-400">{item.descripcion}</p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => iniciarEdicion(item)}
+                    className="rounded-lg border border-slate-700 px-2.5 py-1.5 text-[11px] text-slate-200 hover:border-teal-400"
+                  >
+                    Editar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleActivo(item)}
+                    className="rounded-lg border border-slate-700 px-2.5 py-1.5 text-[11px] text-slate-300 hover:border-amber-400"
+                  >
+                    {item.activo ? 'Pausar' : 'Activar'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleEliminar(item.id)}
+                    className="rounded-lg border border-rose-500/40 bg-rose-950/40 px-2.5 py-1.5 text-[11px] text-rose-200 hover:bg-rose-900/60"
+                  >
+                    Eliminar
+                  </button>
                 </div>
               </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => iniciarEdicion(item)}
-                  className="rounded-lg border border-slate-700 px-2.5 py-1.5 text-[11px] text-slate-200 hover:border-teal-400"
-                >
-                  Editar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleToggleActivo(item)}
-                  className="rounded-lg border border-slate-700 px-2.5 py-1.5 text-[11px] text-slate-300 hover:border-amber-400"
-                >
-                  {item.activo ? 'Pausar' : 'Activar'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleEliminar(item.id)}
-                  className="rounded-lg border border-rose-500/40 bg-rose-950/40 px-2.5 py-1.5 text-[11px] text-rose-200 hover:bg-rose-900/60"
-                >
-                  Eliminar
-                </button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

@@ -1,6 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
 
+const AREAS_VALIDAS = new Set([
+  'beneficios',
+  'experiencias',
+  'familia',
+  'empresarial',
+  'cultura',
+  'deporte',
+  'social',
+  'comunidad',
+]);
+
 function normalizarImagenUrl(raw: unknown): string | null | undefined {
   if (raw === undefined) return undefined;
   if (raw === null) return null;
@@ -12,10 +23,34 @@ function normalizarImagenUrl(raw: unknown): string | null | undefined {
   return null;
 }
 
+function normalizarAreas(raw: unknown, tipo: string): string[] {
+  const lista = Array.isArray(raw)
+    ? raw
+        .map((x) => String(x ?? '').trim().toLowerCase())
+        .filter((x) => AREAS_VALIDAS.has(x))
+    : [];
+  if (lista.length > 0) return Array.from(new Set(lista));
+  if (tipo === 'experiencia') return ['experiencias', 'familia'];
+  if (tipo === 'taller') return ['cultura'];
+  if (tipo === 'campeonato') return ['deporte'];
+  if (tipo === 'campana') return ['social'];
+  if (tipo === 'convocatoria' || tipo === 'noticia') return ['comunidad'];
+  return ['beneficios'];
+}
+
 function esErrorColumnaFaltante(mensaje: string | undefined): boolean {
   if (!mensaje) return false;
   const m = mensaje.toLowerCase();
-  return m.includes('imagen_url') && (m.includes('column') || m.includes('schema cache'));
+  return (
+    (m.includes('column') || m.includes('schema cache')) &&
+    (m.includes('imagen_url') ||
+      m.includes('areas') ||
+      m.includes('tipo') ||
+      m.includes('en_agenda') ||
+      m.includes('fecha_evento') ||
+      m.includes('lugar_evento') ||
+      m.includes('cupo'))
+  );
 }
 
 export async function GET(req: NextRequest) {
@@ -29,6 +64,8 @@ export async function GET(req: NextRequest) {
 
   const comercioId = req.nextUrl.searchParams.get('comercio_id')?.trim() || '';
   const soloActivos = req.nextUrl.searchParams.get('activos') === '1';
+  const areaFiltro = req.nextUrl.searchParams.get('area')?.trim().toLowerCase() || '';
+  const soloAgenda = req.nextUrl.searchParams.get('en_agenda') === '1';
 
   let query = supabase
     .from('comercios_beneficios')
@@ -45,6 +82,10 @@ export async function GET(req: NextRequest) {
     query = query.eq('activo', true);
   }
 
+  if (soloAgenda) {
+    query = query.eq('en_agenda', true);
+  }
+
   const { data, error } = await query;
   if (error) {
     return NextResponse.json(
@@ -53,7 +94,16 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const filas = Array.isArray(data) ? (data as Array<Record<string, unknown>>) : [];
+  let filas = Array.isArray(data) ? (data as Array<Record<string, unknown>>) : [];
+
+  if (areaFiltro && AREAS_VALIDAS.has(areaFiltro)) {
+    filas = filas.filter((row) => {
+      const tipoRow = String(row.tipo ?? 'beneficio');
+      const areasRow = normalizarAreas(row.areas, tipoRow);
+      return areasRow.includes(areaFiltro);
+    });
+  }
+
   const comercioIds = Array.from(
     new Set(
       filas
@@ -76,11 +126,17 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  const beneficios = filas.map((row) => ({
-    ...row,
-    comercio_nombre:
-      nombresComercio.get(String(row.comercio_id ?? '')) ?? 'Negocio Aliado',
-  }));
+  const beneficios = filas.map((row) => {
+    const tipoRow = String(row.tipo ?? 'beneficio');
+    return {
+      ...row,
+      tipo: tipoRow,
+      areas: normalizarAreas(row.areas, tipoRow),
+      en_agenda: Boolean(row.en_agenda),
+      comercio_nombre:
+        nombresComercio.get(String(row.comercio_id ?? '')) ?? 'Negocio Aliado',
+    };
+  });
 
   return NextResponse.json({
     ok: true,
@@ -106,6 +162,21 @@ export async function POST(req: NextRequest) {
     Math.max(0, Number(body?.descuento_pct ?? 0) || 0)
   );
   const imagenUrl = normalizarImagenUrl(body?.imagen_url) ?? null;
+  const tipo = String(body?.tipo ?? 'beneficio').trim().toLowerCase() || 'beneficio';
+  const areas = normalizarAreas(body?.areas, tipo);
+  const enAgenda = Boolean(body?.en_agenda);
+  const fechaEvento =
+    typeof body?.fecha_evento === 'string' && body.fecha_evento.trim()
+      ? body.fecha_evento.trim()
+      : null;
+  const lugarEvento =
+    typeof body?.lugar_evento === 'string' && body.lugar_evento.trim()
+      ? body.lugar_evento.trim()
+      : null;
+  const cupo =
+    body?.cupo !== undefined && body?.cupo !== null && String(body.cupo).trim() !== ''
+      ? Math.max(0, Number(body.cupo) || 0)
+      : null;
 
   if (!comercioId || !titulo) {
     return NextResponse.json(
@@ -122,16 +193,27 @@ export async function POST(req: NextRequest) {
     activo: true,
   };
 
+  const payloadExtendido: Record<string, unknown> = {
+    ...payloadBase,
+    imagen_url: imagenUrl,
+    tipo,
+    areas,
+    en_agenda: enAgenda,
+    fecha_evento: fechaEvento,
+    lugar_evento: lugarEvento,
+    cupo,
+  };
+
   let { data, error } = await supabase
     .from('comercios_beneficios')
-    .insert({ ...payloadBase, imagen_url: imagenUrl })
+    .insert(payloadExtendido)
     .select('*')
     .single();
 
   if (error && esErrorColumnaFaltante(error.message)) {
     const retry = await supabase
       .from('comercios_beneficios')
-      .insert(payloadBase)
+      .insert({ ...payloadBase, imagen_url: imagenUrl })
       .select('*')
       .single();
     data = retry.data;
@@ -189,6 +271,34 @@ export async function PATCH(req: NextRequest) {
   if (typeof body?.activo === 'boolean') {
     updates.activo = body.activo;
   }
+  if (typeof body?.tipo === 'string' && body.tipo.trim()) {
+    updates.tipo = body.tipo.trim().toLowerCase();
+  }
+  if (Array.isArray(body?.areas)) {
+    const tipoRef = String(updates.tipo ?? body?.tipo ?? 'beneficio');
+    updates.areas = normalizarAreas(body.areas, tipoRef);
+  }
+  if (typeof body?.en_agenda === 'boolean') {
+    updates.en_agenda = body.en_agenda;
+  }
+  if (body?.fecha_evento !== undefined) {
+    updates.fecha_evento =
+      typeof body.fecha_evento === 'string' && body.fecha_evento.trim()
+        ? body.fecha_evento.trim()
+        : null;
+  }
+  if (body?.lugar_evento !== undefined) {
+    updates.lugar_evento =
+      typeof body.lugar_evento === 'string' && body.lugar_evento.trim()
+        ? body.lugar_evento.trim()
+        : null;
+  }
+  if (body?.cupo !== undefined) {
+    updates.cupo =
+      body.cupo === null || String(body.cupo).trim() === ''
+        ? null
+        : Math.max(0, Number(body.cupo) || 0);
+  }
 
   const imagenNormalizada = normalizarImagenUrl(body?.imagen_url);
   if (imagenNormalizada !== undefined) {
@@ -202,11 +312,19 @@ export async function PATCH(req: NextRequest) {
     .select('*')
     .single();
 
-  if (error && 'imagen_url' in updates && esErrorColumnaFaltante(error.message)) {
-    const { imagen_url: _omit, ...updatesSinFoto } = updates;
+  if (error && esErrorColumnaFaltante(error.message)) {
+    const {
+      areas: _a,
+      tipo: _t,
+      en_agenda: _e,
+      fecha_evento: _f,
+      lugar_evento: _l,
+      cupo: _c,
+      ...updatesBase
+    } = updates;
     const retry = await supabase
       .from('comercios_beneficios')
-      .update(updatesSinFoto)
+      .update(updatesBase)
       .eq('id', id)
       .select('*')
       .single();
