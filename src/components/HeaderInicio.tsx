@@ -31,7 +31,7 @@ export function HeaderInicio({
             Mi Carnet
           </Link>
           <Link
-            href="/afiliar"
+            href="/validar"
             className="rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-300"
           >
             Afiliar Negocio
