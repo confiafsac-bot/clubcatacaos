@@ -18,21 +18,40 @@ type BeneficioPublico = {
 export default function BeneficiosPage() {
   const [beneficios, setBeneficios] = useState<BeneficioPublico[]>([]);
   const [cargando, setCargando] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busqueda, setBusqueda] = useState('');
 
   useEffect(() => {
     let cancelado = false;
+
     async function cargar() {
+      setErrorMsg(null);
       try {
-        const res = await fetch('/api/beneficios?activos=1', { cache: 'no-store' });
+        let res = await fetch('/api/beneficios?activos=1', { cache: 'no-store' });
+        if (res.status === 404) {
+          res = await fetch('/api/comercios/beneficios?activos=1', { cache: 'no-store' });
+        }
         const data = await res.json().catch(() => null);
-        if (!cancelado && res.ok && Array.isArray(data?.beneficios)) {
-          setBeneficios(data.beneficios as BeneficioPublico[]);
+        if (!cancelado) {
+          if (!res.ok) {
+            setErrorMsg(data?.error || 'No se pudieron cargar los beneficios.');
+            setBeneficios([]);
+          } else {
+            const lista = Array.isArray(data?.beneficios)
+              ? (data.beneficios as BeneficioPublico[])
+              : [];
+            setBeneficios(lista);
+          }
+        }
+      } catch {
+        if (!cancelado) {
+          setErrorMsg('Error de red al consultar los beneficios.');
         }
       } finally {
         if (!cancelado) setCargando(false);
       }
     }
+
     void cargar();
     return () => {
       cancelado = true;
@@ -44,7 +63,7 @@ export default function BeneficiosPage() {
     const q = busqueda.trim().toLowerCase();
     if (!q) return true;
     return (
-      b.titulo.toLowerCase().includes(q) ||
+      String(b.titulo ?? '').toLowerCase().includes(q) ||
       String(b.descripcion ?? '').toLowerCase().includes(q) ||
       String(b.comercio_nombre ?? '').toLowerCase().includes(q)
     );
@@ -73,6 +92,10 @@ export default function BeneficiosPage() {
         {cargando ? (
           <div className="rounded-2xl border border-slate-800 bg-[#111c23] p-6 text-xs text-slate-400">
             Cargando beneficios activos...
+          </div>
+        ) : errorMsg ? (
+          <div className="rounded-2xl border border-rose-500/40 bg-rose-950/60 p-6 text-xs text-rose-200">
+            {errorMsg}
           </div>
         ) : filtrados.length === 0 ? (
           <div className="rounded-2xl border border-slate-800 bg-[#111c23] p-6 text-xs text-slate-400">
