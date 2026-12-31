@@ -3,6 +3,7 @@ import { Suspense } from 'react';
 import { connection } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { BrandLogo } from '@/components/ComerciosClient';
+import { CarnetHeroWallet } from '@/components/CarnetHeroWallet';
 import { DirectorioClub } from '@/components/DirectorioClub';
 import type { ComercioDirectorio } from '@/lib/directorio-comercios';
 
@@ -57,68 +58,99 @@ async function DirectorioPortadaContenido() {
 export default function HomePage() {
   return (
     <div className="min-h-screen bg-[#0b1318] text-white">
-      <main className="mx-auto max-w-5xl space-y-6 px-4 pt-6 pb-16">
-        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
+      <main className="mx-auto max-w-5xl space-y-8 px-4 pt-6 pb-16">
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800/80 pb-4">
           <Link href="/" className="flex items-center gap-3">
             <BrandLogo />
             <div>
-              <h1 className="text-xl font-bold text-white">Club Catacaos</h1>
+              <h1 className="text-xl font-bold tracking-tight text-white">
+                Club Catacaos
+              </h1>
               <p className="text-xs text-slate-400">
-                Directorio verificado · Artesanías, restaurantes, hoteles y más
+                Pasaporte digital · Artesanías, picanterías, hospedajes y más
               </p>
             </div>
           </Link>
 
-          <div className="flex items-center gap-2">
+          <nav aria-label="Acciones principales" className="flex items-center gap-2">
             <Link
-              href="/pasaporte"
-              className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
+              href="/perfil"
+              className="rounded-xl border border-slate-700/80 bg-slate-900/70 px-3.5 py-2 text-xs font-semibold text-slate-200 transition hover:border-teal-400/60 hover:text-white"
             >
-              Mi Carnet
+              Familiar / Perfil
             </Link>
             <Link
               href="/afiliar"
-              className="rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-300"
+              className="rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-extrabold text-slate-950 transition hover:bg-amber-300"
             >
               Afiliar Negocio
             </Link>
-          </div>
+          </nav>
         </header>
 
-        <section className="flex flex-col gap-3 rounded-2xl border border-emerald-500/30 bg-gradient-to-r from-[#0c3b2e] via-[#115e47] to-[#0f2942] p-4 text-white sm:flex-row sm:items-center sm:justify-between">
-          <div className="space-y-1">
-            <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-200">
-              Identificación Digital · Club Catacaos
-            </p>
-            <h2 className="text-base font-extrabold">
-              Activa tu Carnet QR para acceder a descuentos en caja
-            </h2>
-            <p className="text-xs text-emerald-100/90">
-              Preséntalo en talleres artesanales, picanterías, hospedajes y comercios afiliados.
-            </p>
+        {/* Wallet / Pase Digital Hero: Identidad real arriba del QR, beneficios debajo */}
+        <CarnetHeroWallet />
+
+        {/* Beneficios y directorio renderizados después del QR */}
+        <section aria-label="Beneficios y negocios aliados" className="space-y-4">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-teal-300">
+                Beneficios activos
+              </p>
+              <h2 className="text-lg font-bold text-white">
+                Comercios y promos disponibles con tu QR
+              </h2>
+            </div>
+            <Link
+              href="/beneficios"
+              className="text-xs font-semibold text-teal-300 hover:underline"
+            >
+              Explorar catálogo completo →
+            </Link>
           </div>
-          <Link
-            href="/pasaporte"
-            className="shrink-0 rounded-xl bg-emerald-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 transition hover:bg-emerald-300"
+
+          <Suspense
+            fallback={
+              <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {[0, 1, 2].map((n) => (
+                  <div
+                    key={n}
+                    className="h-64 animate-pulse rounded-2xl border border-slate-800 bg-[#101926]"
+                  />
+                ))}
+              </section>
+            }
           >
-            Ver / Activar Carnet
-          </Link>
+            <DirectorioPortadaContenido />
+          </Suspense>
         </section>
 
-        <Suspense
-          fallback={
-            <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {[0, 1, 2].map((n) => (
-                <div
-                  key={n}
-                  className="h-64 animate-pulse rounded-2xl border border-slate-800 bg-[#101926]"
-                />
-              ))}
-            </section>
-          }
-        >
-          <DirectorioPortadaContenido />
-        </Suspense>
+        {/* Footer limpio con enlaces secundarios */}
+        <footer className="mt-12 border-t border-slate-800/80 pt-6 text-xs text-slate-400">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <p className="text-slate-500">
+              Club Catacaos · Identidad y beneficios locales
+            </p>
+            <div className="flex flex-wrap items-center gap-4">
+              <Link href="/perfil" className="hover:text-teal-300">
+                Perfil familiar
+              </Link>
+              <Link href="/agenda" className="hover:text-teal-300">
+                Agenda
+              </Link>
+              <Link href="/experiencias" className="hover:text-teal-300">
+                Pasaporte y sellos
+              </Link>
+              <Link href="/comunidad" className="hover:text-teal-300">
+                Comunidad
+              </Link>
+              <Link href="/reglamento" className="hover:text-teal-300">
+                Reglamento
+              </Link>
+            </div>
+          </div>
+        </footer>
       </main>
     </div>
   );
