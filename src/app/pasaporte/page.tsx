@@ -10,6 +10,8 @@ type EstadoPasaporteApi = {
   vigente?: boolean;
   vencido?: boolean;
   codigo?: string;
+  titular?: string | null;
+  nombre?: string | null;
   plan_vigencia?: PlanVigencia | string | null;
   vence_en?: string | null;
   dias_restantes?: number | null;
@@ -31,77 +33,21 @@ const METODO_COBRO = 'Plin / Yape a Otros Bancos - Banco Dale';
 const REGLAMENTO_VERSION = '1.0';
 
 const MODULOS_MIEMBRO = [
-  {
-    href: '/beneficios',
-    titulo: 'Beneficios',
-    detalle: 'Publicaciones y promos activas de aliados',
-    badge: 'Ofertas',
-  },
-  {
-    href: '/comunidad',
-    titulo: 'Comunidad',
-    detalle: 'Fundadores (1–100) y muro de socios',
-    badge: 'Red',
-  },
-  {
-    href: '/experiencias',
-    titulo: 'Experiencias',
-    detalle: 'Rutas, sellos y visitas en Catacaos',
-    badge: 'Sellos',
-  },
-  {
-    href: '/oportunidades',
-    titulo: 'Oportunidades',
-    detalle: 'Convocatorias, alianzas y vacantes',
-    badge: 'Club',
-  },
-  {
-    href: '/agenda',
-    titulo: 'Agenda',
-    detalle: 'Cronograma por área y frecuencia',
-    badge: 'Eventos',
-  },
-  {
-    href: '/perfil',
-    titulo: 'Mi Perfil',
-    detalle: 'Vigencia, datos y estado de membresía',
-    badge: 'Cuenta',
-  },
-  {
-    href: '/familiar',
-    titulo: 'Familiar',
-    detalle: 'Actividades y beneficios en familia',
-    badge: 'Área',
-  },
-  {
-    href: '/social',
-    titulo: 'Social',
-    detalle: 'Brigadas y campañas comunitarias',
-    badge: 'Área',
-  },
-  {
-    href: '/cultura',
-    titulo: 'Cultura',
-    detalle: 'Tradiciones, arte y talleres',
-    badge: 'Área',
-  },
-  {
-    href: '/deporte',
-    titulo: 'Deporte',
-    detalle: 'Encuentros y rutas activas',
-    badge: 'Área',
-  },
-  {
-    href: '/empresarial',
-    titulo: 'Empresarial',
-    detalle: 'Networking y ruedas de negocio',
-    badge: 'Área',
-  },
+  { href: '/beneficios', titulo: 'Beneficios', detalle: 'Ofertas activas', icono: '🏷️' },
+  { href: '/comunidad', titulo: 'Comunidad', detalle: 'Fundadores 1–100', icono: '🏛️' },
+  { href: '/experiencias', titulo: 'Experiencias', detalle: 'Rutas y sellos', icono: '🧭' },
+  { href: '/oportunidades', titulo: 'Oportunidades', detalle: 'Alianzas y club', icono: '⚡' },
+  { href: '/agenda', titulo: 'Agenda', detalle: 'Eventos y fechas', icono: '📅' },
+  { href: '/familiar', titulo: 'Familiar', detalle: 'Plan en familia', icono: '👨‍👩‍👧' },
+  { href: '/social', titulo: 'Social', detalle: 'Brigadas y ayuda', icono: '🤝' },
+  { href: '/cultura', titulo: 'Cultura', detalle: 'Arte y tradición', icono: '🎭' },
+  { href: '/deporte', titulo: 'Deporte', detalle: 'Torneos y rutas', icono: '🏃' },
+  { href: '/empresarial', titulo: 'Empresarial', detalle: 'Networking', icono: '💼' },
   {
     href: '/reglamento',
     titulo: 'Reglamento',
-    detalle: `Normas de membresía v${REGLAMENTO_VERSION}`,
-    badge: 'Legal',
+    detalle: `Normas v${REGLAMENTO_VERSION}`,
+    icono: '📜',
   },
 ] as const;
 
@@ -220,6 +166,15 @@ export default function PasaportePage() {
   const vigente = Boolean(miCarnet?.vigente && miCarnet?.codigo);
   const montoPlan = planSeleccionado === '365d' ? 50 : 5;
   const diasPlan = planSeleccionado === '365d' ? 365 : 15;
+
+  const nombreMiembro = useMemo(() => {
+    const desdeApi = (miCarnet?.titular || miCarnet?.nombre || '').trim();
+    if (desdeApi) return desdeApi;
+    const desdeForm = titular.trim();
+    if (desdeForm) return desdeForm;
+    if (usuarioEmail) return usuarioEmail.split('@')[0];
+    return 'Miembro del Club';
+  }, [miCarnet?.titular, miCarnet?.nombre, titular, usuarioEmail]);
 
   const handleVoucherChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -401,41 +356,52 @@ export default function PasaportePage() {
               </div>
             </section>
 
-            <section className="space-y-3 rounded-2xl border border-teal-500/25 bg-[#111c23] p-5">
-              <div className="flex flex-wrap items-end justify-between gap-2 border-b border-slate-800 pb-3">
-                <div>
-                  <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-teal-300">
-                    Acceso exclusivo para miembros activos
-                  </p>
-                  <h2 className="text-lg font-bold text-white">Tu Oficina de Socio</h2>
-                  <p className="text-xs text-slate-400">
-                    Publicaciones de beneficios de los negocios, comunidad, experiencias y agenda.
-                  </p>
+            <section className="space-y-4 rounded-2xl border border-teal-500/25 bg-[#111c23] p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3.5">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-emerald-400/40 bg-emerald-400/15 text-base font-extrabold text-emerald-300">
+                    {nombreMiembro.slice(0, 2).toUpperCase()}
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-teal-300">
+                      Oficina del Miembro
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-lg font-bold text-white">{nombreMiembro}</h2>
+                      <Link
+                        href="/perfil"
+                        className="rounded-lg border border-teal-400/40 bg-teal-500/15 px-2.5 py-0.5 text-xs font-semibold text-teal-200 hover:bg-teal-500/25"
+                      >
+                        Mi Perfil · Ver / Editar
+                      </Link>
+                    </div>
+                  </div>
                 </div>
+
                 <Link
                   href="/beneficios"
                   className="rounded-xl bg-emerald-400 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-emerald-300"
                 >
-                  Ver Beneficios →
+                  🏷️ Beneficios
                 </Link>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                 {MODULOS_MIEMBRO.map((mod) => (
                   <Link
                     key={mod.href}
                     href={mod.href}
-                    className="group rounded-xl border border-slate-800 bg-[#0b1318] p-4 transition hover:border-teal-400/60"
+                    className="group flex flex-col items-start gap-2 rounded-2xl border border-slate-800 bg-[#0b1318] p-4 transition hover:-translate-y-0.5 hover:border-teal-400/60"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-bold text-white group-hover:text-teal-300">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700/80 bg-[#111c23] text-2xl transition group-hover:scale-105">
+                      {mod.icono}
+                    </span>
+                    <div>
+                      <p className="text-sm font-bold text-white group-hover:text-teal-300">
                         {mod.titulo}
-                      </span>
-                      <span className="rounded-md border border-slate-700 bg-[#111c23] px-2 py-0.5 text-[10px] font-semibold text-slate-300">
-                        {mod.badge}
-                      </span>
+                      </p>
+                      <p className="text-[11px] text-slate-400">{mod.detalle}</p>
                     </div>
-                    <p className="mt-1 text-xs text-slate-400">{mod.detalle}</p>
                   </Link>
                 ))}
               </div>
