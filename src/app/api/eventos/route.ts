@@ -22,8 +22,12 @@ export const FRECUENCIAS_EVENTO = [
 export type AreaClub = (typeof AREAS_CLUB)[number];
 export type FrecuenciaEvento = (typeof FRECUENCIAS_EVENTO)[number];
 
+type FilaGenerica = Record<string, unknown>;
+
 function normalizarArea(raw: unknown): AreaClub | null {
   const val = String(raw ?? '').trim().toLowerCase();
+  if (val === 'experiencias' || val === 'familia') return 'turismo';
+  if (val === 'comunidad') return 'social';
   return (AREAS_CLUB as readonly string[]).includes(val) ? (val as AreaClub) : null;
 }
 
@@ -47,6 +51,35 @@ function esErrorColumnaInexistente(message?: string | null): boolean {
     msg.includes('column') &&
     (msg.includes('does not exist') || msg.includes('schema cache'))
   );
+}
+
+function extraerColumnaFaltante(message?: string | null): string | null {
+  const msg = String(message ?? '');
+  const m =
+    msg.match(/column\s+["']?([a-zA-Z0-9_]+)["']?\s+of\s+relation/i) ||
+    msg.match(/Could not find the ['"]?([a-zA-Z0-9_]+)['"]?\s+column/i);
+  return m?.[1] ?? null;
+}
+
+function coincideAreaAgenda(row: FilaGenerica, areaFiltro: AreaClub): boolean {
+  const areaDirecta = normalizarArea(row.area);
+  if (areaDirecta === areaFiltro) return true;
+
+  const areasArr = Array.isArray(row.areas)
+    ? row.areas.map((a) => String(a ?? '').trim().toLowerCase())
+    : [];
+
+  if (areaFiltro === 'turismo') {
+    return (
+      areasArr.includes('turismo') ||
+      areasArr.includes('experiencias') ||
+      areasArr.includes('familia')
+    );
+  }
+  if (areaFiltro === 'social') {
+    return areasArr.includes('social') || areasArr.includes('comunidad');
+  }
+  return areasArr.includes(areaFiltro);
 }
 
 async function autorizarAdmin(
@@ -140,7 +173,7 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  const construirQuery = (incluirActivo: boolean) => {
+  const construirQueryEventos = (incluirActivo: boolean) => {
     let q = supabase.from('eventos_club').select('*');
     if (incluirActivo) q = q.eq('activo', true);
     if (areaFiltro) q = q.eq('area', areaFiltro);
@@ -148,10 +181,9 @@ export async function GET(req: NextRequest) {
     return q.order('fecha_inicio', { ascending: true }).limit(limit);
   };
 
-  let resultado = await construirQuery(true);
-
+  let resultado = await construirQueryEventos(true);
   if (resultado.error && esErrorColumnaInexistente(resultado.error.message)) {
-    resultado = await construirQuery(false);
+    resultado = await construirQueryEventos(false);
   }
 
   if (resultado.error) {
@@ -161,7 +193,58 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const eventos = resultado.data ?? [];
+  const eventosClub: FilaGenerica[] = (resultado.data ?? []).map((row) => ({
+    ...(row as FilaGenerica),
+    origen: 'eventos_club',
+  }));
+
+  // Publicaciones de comercios marcadas con en_agenda = true (si la columna existe)
+  let eventosAgendaComercio: FilaGenerica[] = [];
+  if (!freqFiltro) {
+    const agendaRes = await supabase
+      .from('comercios_beneficios')
+      .select('*')
+      .eq('en_agenda', true)
+      .eq('activo', true)
+      .limit(limit);
+
+    if (!agendaRes.error && Array.isArray(agendaRes.data)) {
+      const filasAgenda = agendaRes.data as FilaGenerica[];
+      const filtradas = areaFiltro
+        ? filasAgenda.filter((f) => coincideAreaAgenda(f, areaFiltro))
+        : filasAgenda;
+
+      eventosAgendaComercio = filtradas.map((f) => ({
+        id: `pub-${String(f.id ?? '')}`,
+        publicacion_id: f.id ?? null,
+        comercio_id: f.comercio_id ?? null,
+        titulo: f.titulo ?? 'Actividad del club',
+        descripcion: f.descripcion ?? f.etiqueta_beneficio ?? null,
+        area: normalizarArea(Array.isArray(f.areas) ? f.areas[0] : 'beneficios') ?? 'beneficios',
+        areas: Array.isArray(f.areas) ? f.areas : ['beneficios'],
+        frecuencia: 'puntual',
+        fecha_inicio: f.fecha_evento ?? f.creado_en ?? new Date().toISOString(),
+        lugar: f.lugar_evento ?? null,
+        precio_socio: f.precio_miembro ?? 0,
+        precio_general: f.precio_normal ?? f.precio_miembro ?? 0,
+        cupo: f.cupo ?? null,
+        imagen_url: f.imagen_url ?? null,
+        activo: true,
+        origen: 'agenda_comercio',
+      }));
+    }
+  }
+
+  const combinados = [...eventosClub, ...eventosAgendaComercio].sort((a, b) => {
+    const ta = Date.parse(String(a.fecha_inicio ?? ''));
+    const tb = Date.parse(String(b.fecha_inicio ?? ''));
+    const va = Number.isFinite(ta) ? ta : Number.MAX_SAFE_INTEGER;
+    const vb = Number.isFinite(tb) ? tb : Number.MAX_SAFE_INTEGER;
+    return va - vb;
+  });
+
+  const eventos = combinados.slice(0, limit);
+
   return NextResponse.json({
     ok: true,
     total: eventos.length,
@@ -253,27 +336,46 @@ export async function POST(req: NextRequest) {
       ? Math.max(1, Math.floor(Number(cupoRaw)))
       : null;
 
-  const { data, error } = await supabase
-    .from('eventos_club')
-    .insert({
-      titulo,
-      descripcion,
-      area,
-      frecuencia,
-      fecha_inicio: fechaInicio.toISOString(),
-      lugar,
-      precio_socio: precioSocio,
-      precio_general: precioGeneral,
-      cupo,
-      imagen_url: imagenUrl,
-      activo: true,
-    })
-    .select('*')
-    .single();
+  let payload: Record<string, unknown> = {
+    titulo,
+    descripcion,
+    area,
+    frecuencia,
+    fecha_inicio: fechaInicio.toISOString(),
+    lugar,
+    precio_socio: precioSocio,
+    precio_general: precioGeneral,
+    cupo,
+    imagen_url: imagenUrl,
+    activo: true,
+  };
+
+  let data: unknown = null;
+  let error: { message?: string } | null = null;
+
+  for (let i = 0; i < 6; i++) {
+    const res = await supabase
+      .from('eventos_club')
+      .insert(payload)
+      .select('*')
+      .single();
+    data = res.data;
+    error = res.error;
+    if (!error) break;
+
+    const faltante = extraerColumnaFaltante(error.message);
+    if (faltante && faltante in payload) {
+      const next = { ...payload };
+      delete next[faltante];
+      payload = next;
+      continue;
+    }
+    break;
+  }
 
   if (error) {
     return NextResponse.json(
-      { ok: false, error: error.message },
+      { ok: false, error: error.message || 'Error al crear el evento.' },
       { status: 500 }
     );
   }

@@ -8,6 +8,13 @@ function normalizarTexto(v: unknown, fallback: string): string {
   return fallback;
 }
 
+function normalizarCodigo(raw: unknown): string {
+  return String(raw ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, '-');
+}
+
 function normalizarNumero(v: unknown, fallback: number): number {
   const n = Number(v);
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
@@ -68,7 +75,7 @@ export async function GET(req: NextRequest) {
 
   if (Array.isArray(pagos)) {
     for (const pago of pagos as FilaGenerica[]) {
-      const ref = normalizarTexto(pago.referencia_id, '').toUpperCase();
+      const ref = normalizarCodigo(pago.referencia_id);
       if (!ref || nombresPorCodigo.has(ref)) continue;
       const nombre = extraerNombreObservaciones(pago.observaciones);
       if (nombre) nombresPorCodigo.set(ref, nombre);
@@ -76,7 +83,7 @@ export async function GET(req: NextRequest) {
   }
 
   const filtradas = filas.filter((row) => {
-    const codigo = normalizarTexto(row.codigo ?? row.code ?? row.pase_codigo, '');
+    const codigo = normalizarCodigo(row.codigo ?? row.code ?? row.pase_codigo);
     if (!codigo) return false;
     const categoria = String(row.categoria_miembro ?? row.categoria ?? '').toLowerCase();
     if (
@@ -90,23 +97,39 @@ export async function GET(req: NextRequest) {
     return true;
   });
 
+  const ahoraMs = Date.now();
+
   const fundadores = filtradas
     .slice(0, limite)
     .map((row, idx) => {
-      const codigo = normalizarTexto(
-        row.codigo ?? row.code ?? row.pase_codigo,
-        `CC-${idx + 1}`
-      ).toUpperCase();
+      const codigo =
+        normalizarCodigo(row.codigo ?? row.code ?? row.pase_codigo) ||
+        `CC-${idx + 1}`;
       const nombrePago = nombresPorCodigo.get(codigo);
       const titular = normalizarTexto(
-        nombrePago ??
+        row.titular ??
+          nombrePago ??
           row.nombre ??
           row.nombre_completo ??
           row.titular_nombre ??
           row.usuario,
         'Miembro Fundador'
       );
-      const estado = normalizarTexto(row.estado ?? row.status, 'activo');
+
+      const venceMs =
+        typeof row.vence_en === 'string' && row.vence_en.trim()
+          ? Date.parse(row.vence_en)
+          : NaN;
+      const vencido = Number.isFinite(venceMs) && venceMs <= ahoraMs;
+      const activoFlag = row.activo !== false;
+
+      const estadoBase = normalizarTexto(row.estado ?? row.status, 'activo');
+      const estado = !activoFlag
+        ? 'inactivo'
+        : vencido
+          ? 'vencido'
+          : estadoBase;
+
       const categoriaMiembro = normalizarTexto(
         row.categoria_miembro ?? row.categoria,
         'fundador'

@@ -1,17 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
-
-function getSupabaseServer() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const key = (
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-  )?.trim();
-  if (!url || !key) return null;
-  return createClient(url, key, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-}
+import { getSupabaseAdmin } from '@/lib/supabase-admin';
 
 function normalizarCodigo(raw: string): string {
   return raw.trim().toUpperCase().replace(/\s+/g, '-');
@@ -36,8 +24,8 @@ function calcularVigenciaServidor(row: {
     venceMs !== null
       ? Math.max(0, Math.ceil((venceMs - ahoraMs) / (1000 * 60 * 60 * 24)))
       : typeof row.dias_restantes === 'number' && Number.isFinite(row.dias_restantes)
-      ? Math.max(0, Math.floor(row.dias_restantes))
-      : 0;
+        ? Math.max(0, Math.floor(row.dias_restantes))
+        : 0;
 
   const noExpirado = venceMs !== null ? venceMs > ahoraMs : false;
   const vigente =
@@ -52,15 +40,15 @@ function calcularVigenciaServidor(row: {
     motivo: !row.activo
       ? 'inactivo'
       : venceMs === null
-      ? 'sin_vencimiento'
-      : !noExpirado
-      ? 'vencido'
-      : null,
+        ? 'sin_vencimiento'
+        : !noExpirado
+          ? 'vencido'
+          : null,
   };
 }
 
 export async function GET(req: NextRequest) {
-  const supabase = getSupabaseServer();
+  const supabase = getSupabaseAdmin();
   if (!supabase) {
     return NextResponse.json(
       { ok: false, error: 'Supabase no configurado.' },

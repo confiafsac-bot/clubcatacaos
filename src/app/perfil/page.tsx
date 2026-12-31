@@ -72,6 +72,7 @@ const CATEGORIA_META: Record<
 export default function PerfilPage() {
   const [autenticado, setAutenticado] = useState(false);
   const [usuarioEmail, setUsuarioEmail] = useState<string | null>(null);
+  const [codigoInput, setCodigoInput] = useState('');
   const [codigoGuardado, setCodigoGuardado] = useState('');
   const [pase, setPase] = useState<PasePerfilApi | null>(null);
   const [ultimoPago, setUltimoPago] = useState<UltimoPagoPerfil | null>(null);
@@ -109,13 +110,17 @@ export default function PerfilPage() {
       if (data.pase?.codigo) {
         const limpio = normalizarCodigo(String(data.pase.codigo));
         setCodigoGuardado(limpio);
+        setCodigoInput(limpio);
         setPase(data.pase as PasePerfilApi);
         try {
           window.localStorage.setItem(STORAGE_MI_CARNET_KEY, limpio);
         } catch {}
       } else {
         setPase(null);
-        if (codigoLocal) setCodigoGuardado(codigoLocal);
+        if (codigoLocal) {
+          setCodigoGuardado(codigoLocal);
+          setCodigoInput(codigoLocal);
+        }
       }
     } catch {
       setError('Error de red al consultar tu membresía.');
@@ -127,6 +132,12 @@ export default function PerfilPage() {
   useEffect(() => {
     void cargarPerfil();
   }, [cargarPerfil]);
+
+  const handleBuscarCodigo = (e: React.FormEvent) => {
+    e.preventDefault();
+    const limpio = normalizarCodigo(codigoInput);
+    void cargarPerfil(limpio || undefined);
+  };
 
   const categoria = normalizarCategoria(pase?.categoria_miembro);
   const catMeta = CATEGORIA_META[categoria];
@@ -171,6 +182,12 @@ export default function PerfilPage() {
               Mi Carnet QR
             </Link>
             <Link
+              href="/experiencias"
+              className="rounded-xl border border-slate-700 bg-[#111c23] px-3 py-2 font-semibold text-slate-200 hover:border-teal-400"
+            >
+              Sellos
+            </Link>
+            <Link
               href="/"
               className="rounded-xl border border-slate-700 bg-[#111c23] px-3 py-2 font-semibold text-slate-200 hover:border-teal-400"
             >
@@ -178,6 +195,24 @@ export default function PerfilPage() {
             </Link>
           </div>
         </header>
+
+        <form
+          onSubmit={handleBuscarCodigo}
+          className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-800 bg-[#111c23] p-3"
+        >
+          <input
+            value={codigoInput}
+            onChange={(e) => setCodigoInput(e.target.value.toUpperCase())}
+            placeholder="Consultar carnet (ej. CC-2026-8841)"
+            className="min-w-[180px] flex-1 rounded-xl border border-slate-700 bg-[#0b1318] px-3 py-2 font-mono text-xs uppercase text-white outline-none focus:border-teal-400"
+          />
+          <button
+            type="submit"
+            className="rounded-xl border border-teal-400/40 bg-teal-500/15 px-4 py-2 text-xs font-semibold text-teal-200 hover:bg-teal-500/25"
+          >
+            Consultar
+          </button>
+        </form>
 
         {error && (
           <div

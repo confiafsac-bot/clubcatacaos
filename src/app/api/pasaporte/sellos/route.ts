@@ -18,6 +18,8 @@ function normalizarCodigo(raw: string): string {
 
 function normalizarArea(raw: unknown): AreaClub | null {
   const val = String(raw ?? '').trim().toLowerCase();
+  if (val === 'experiencias' || val === 'familia') return 'turismo';
+  if (val === 'comunidad') return 'social';
   return (AREAS_CLUB as readonly string[]).includes(val) ? (val as AreaClub) : null;
 }
 
@@ -30,7 +32,10 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const codigoRaw = req.nextUrl.searchParams.get('codigo')?.trim() || '';
+  const codigoRaw =
+    req.nextUrl.searchParams.get('codigo')?.trim() ||
+    req.nextUrl.searchParams.get('pase_codigo')?.trim() ||
+    '';
   const areaRaw = req.nextUrl.searchParams.get('area')?.trim().toLowerCase() || '';
 
   if (!codigoRaw) {
@@ -42,24 +47,34 @@ export async function GET(req: NextRequest) {
 
   const paseCodigo = normalizarCodigo(codigoRaw);
 
-  let query = supabase
-    .from('pasaporte_sellos')
-    .select('*')
-    .eq('pase_codigo', paseCodigo)
-    .order('creado_en', { ascending: false });
-
+  let areaFiltro: AreaClub | null = null;
   if (areaRaw && areaRaw !== 'todas') {
-    const areaValida = normalizarArea(areaRaw);
-    if (!areaValida) {
+    areaFiltro = normalizarArea(areaRaw);
+    if (!areaFiltro) {
       return NextResponse.json(
         { ok: false, error: 'Área del club no válida.' },
         { status: 400 }
       );
     }
-    query = query.eq('area', areaValida);
   }
 
-  const { data, error } = await query;
+  const construirQuery = (orderCol: 'creado_en' | 'created_at') => {
+    let q = supabase
+      .from('pasaporte_sellos')
+      .select('*')
+      .eq('pase_codigo', paseCodigo)
+      .order(orderCol, { ascending: false });
+    if (areaFiltro) q = q.eq('area', areaFiltro);
+    return q;
+  };
+
+  let { data, error } = await construirQuery('creado_en');
+  if (error && error.message.toLowerCase().includes('creado_en')) {
+    const retry = await construirQuery('created_at');
+    data = retry.data;
+    error = retry.error;
+  }
+
   if (error) {
     return NextResponse.json(
       { ok: false, error: error.message },
@@ -67,9 +82,13 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const sellos = data ?? [];
+  const sellos = Array.isArray(data) ? data : [];
   const areasCubiertas = Array.from(
-    new Set(sellos.map((s) => String(s.area ?? '').toLowerCase()).filter(Boolean))
+    new Set(
+      sellos
+        .map((s) => normalizarArea(s.area) ?? String(s.area ?? '').toLowerCase())
+        .filter(Boolean)
+    )
   );
 
   return NextResponse.json({

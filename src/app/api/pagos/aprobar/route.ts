@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
 import { requireAdmin } from '@/lib/admin-auth';
 
+function normalizarCodigo(raw: string): string {
+  return raw.trim().toUpperCase().replace(/\s+/g, '-');
+}
+
 function extraerColumnaFaltante(message: string): string | null {
   const match =
     message.match(/column\s+["']?([a-zA-Z0-9_]+)["']?\s+of\s+relation/i) ||
@@ -133,13 +137,16 @@ export async function POST(req: NextRequest) {
   const diasRaw = Number(pago.vigencia_dias ?? obs.vigencia_dias ?? 15);
   const dias = diasRaw === 365 ? 365 : 15;
   const planVigencia = dias === 365 ? '365d' : '15d';
-  const referenciaId = String(pago.referencia_id ?? pago.codigo_ref ?? '').trim();
+  const referenciaRaw = String(pago.referencia_id ?? pago.codigo_ref ?? '').trim();
+  const referenciaId = pago.tipo === 'socio_pase' ? normalizarCodigo(referenciaRaw) : referenciaRaw;
   const userId = pago.user_id
     ? String(pago.user_id)
     : obs.user_id
     ? String(obs.user_id)
     : null;
   const dni = obs.dni ? String(obs.dni).trim() || null : null;
+  const titularObs =
+    String(obs.nombre ?? obs.titular ?? obs.nombre_completo ?? '').trim() || null;
 
   const ahora = new Date();
   const venceEn = new Date(ahora.getTime() + dias * 24 * 60 * 60 * 1000).toISOString();
@@ -154,6 +161,7 @@ export async function POST(req: NextRequest) {
 
     let pasePayload: Record<string, unknown> = {
       codigo: referenciaId,
+      titular: titularObs,
       user_id: userId,
       tipo_pase: dias === 365 ? 'anual' : 'socio',
       dni,
@@ -161,9 +169,10 @@ export async function POST(req: NextRequest) {
       activado_en: ahora.toISOString(),
       vence_en: venceEn,
       activo: true,
+      estado: 'activo',
     };
 
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 8; i++) {
       const query = existente?.id
         ? supabase.from('pases_qr').update(pasePayload).eq('id', existente.id)
         : supabase.from('pases_qr').upsert(pasePayload, { onConflict: 'codigo' });

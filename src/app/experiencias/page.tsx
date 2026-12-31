@@ -48,6 +48,8 @@ function normalizarCodigo(raw: string): string {
 
 function normalizarArea(raw: unknown): AreaClub {
   const val = String(raw ?? '').trim().toLowerCase();
+  if (val === 'experiencias' || val === 'familia') return 'turismo';
+  if (val === 'comunidad') return 'social';
   if (
     val === 'beneficios' ||
     val === 'social' ||
@@ -148,6 +150,7 @@ export default function ExperienciasPage() {
 
   const handleBuscar = (e: React.FormEvent) => {
     e.preventDefault();
+    setAviso(null);
     const limpio = normalizarCodigo(codigoPase);
     if (limpio) {
       try {

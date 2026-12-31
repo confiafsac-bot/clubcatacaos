@@ -14,6 +14,8 @@ type PagoRow = {
 
 type PaseRow = {
   codigo?: string | null;
+  titular?: string | null;
+  activo?: boolean | null;
   estado?: string | null;
   plan_vigencia?: string | null;
   vence_en?: string | null;
@@ -118,19 +120,21 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  const nombreDesdePase = String(paseRow?.titular ?? '').trim() || null;
   const nombreDesdePago = extraerNombreObservaciones(ultimoPago?.observaciones);
-  const nombreResuelto = nombreDesdePago || usuarioNombre || null;
+  const nombreResuelto = nombreDesdePase || nombreDesdePago || usuarioNombre || null;
 
   const venceEn = paseRow?.vence_en ?? null;
   const venceMs = venceEn ? Date.parse(venceEn) : NaN;
   const ahoraMs = Date.now();
-  const vigente = Boolean(
-    paseRow?.codigo &&
-      String(paseRow.estado ?? 'activo').toLowerCase() !== 'vencido' &&
-      (!Number.isFinite(venceMs) || venceMs > ahoraMs)
-  );
-  const diasRestantes =
-    Number.isFinite(venceMs) ? Math.max(0, Math.ceil((venceMs - ahoraMs) / 86_400_000)) : null;
+  const activoOk = paseRow?.activo !== false;
+  const estadoOk = String(paseRow?.estado ?? 'activo').toLowerCase() !== 'vencido';
+  const noVencido = !Number.isFinite(venceMs) || venceMs > ahoraMs;
+  const vigente = Boolean(paseRow?.codigo && activoOk && estadoOk && noVencido);
+
+  const diasRestantes = Number.isFinite(venceMs)
+    ? Math.max(0, Math.ceil((venceMs - ahoraMs) / 86_400_000))
+    : null;
 
   return NextResponse.json({
     ok: true,
@@ -152,7 +156,7 @@ export async function GET(req: NextRequest) {
     pase: paseRow?.codigo
       ? {
           codigo: normalizarCodigo(paseRow.codigo),
-          estado: paseRow.estado ?? 'activo',
+          estado: vigente ? 'activo' : paseRow.estado ?? 'inactivo',
           vigente,
           activo: vigente,
           vencido: Boolean(Number.isFinite(venceMs) && venceMs <= ahoraMs),
