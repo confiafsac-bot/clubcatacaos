@@ -2,7 +2,6 @@
 import { Suspense } from 'react';
 import { connection } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import ClubNav from '@/components/ClubNav';
 import { BrandLogo } from '@/components/ComerciosClient';
 import { DirectorioClub } from '@/components/DirectorioClub';
 import type { ComercioDirectorio } from '@/lib/directorio-comercios';
@@ -58,38 +57,30 @@ async function DirectorioPortadaContenido() {
 export default function HomePage() {
   return (
     <div className="min-h-screen bg-[#0b1318] text-white">
-      <ClubNav />
-
-      <main className="mx-auto max-w-5xl space-y-6 px-4 pt-6 pb-24">
+      <main className="mx-auto max-w-5xl space-y-6 px-4 pt-6 pb-16">
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
-          <div className="flex items-center gap-3">
+          <Link href="/" className="flex items-center gap-3">
             <BrandLogo />
             <div>
               <h1 className="text-xl font-bold text-white">Club Catacaos</h1>
               <p className="text-xs text-slate-400">
-                Directorio verificado · Picanterías, artesanía y rutas
+                Directorio verificado · Artesanías, restaurantes, hoteles y más
               </p>
             </div>
-          </div>
+          </Link>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2">
             <Link
-              href="/agenda"
-              className="rounded-xl border border-slate-700 bg-[#111c23] px-3.5 py-2 text-xs font-semibold text-slate-200 hover:border-teal-400/60"
-            >
-              Agenda
-            </Link>
-            <Link
-              href="/pasaporte?codigo=CC-2026-8841"
+              href="/pasaporte"
               className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
             >
-              Mi Carnet QR
+              Mi Carnet
             </Link>
             <Link
               href="/afiliar"
               className="rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-300"
             >
-              Afiliarme / Negocio
+              Afiliar Negocio
             </Link>
           </div>
         </header>
@@ -103,23 +94,15 @@ export default function HomePage() {
               Activa tu Carnet QR para acceder a descuentos en caja
             </h2>
             <p className="text-xs text-emerald-100/90">
-              Si ya pagaste, entra a tu pase o perfil; si tienes un local, gestiona tu panel aliado.
+              Preséntalo en talleres artesanales, picanterías, hospedajes y comercios afiliados.
             </p>
           </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <Link
-              href="/pasaporte"
-              className="rounded-xl bg-emerald-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 transition hover:bg-emerald-300"
-            >
-              Obtener / Ver Carnet QR
-            </Link>
-            <Link
-              href="/validar"
-              className="rounded-xl border border-white/25 bg-black/25 px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-black/40"
-            >
-              Soy Negocio
-            </Link>
-          </div>
+          <Link
+            href="/pasaporte"
+            className="shrink-0 rounded-xl bg-emerald-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 transition hover:bg-emerald-300"
+          >
+            Ver / Activar Carnet
+          </Link>
         </section>
 
         <Suspense

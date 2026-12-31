@@ -2,111 +2,194 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { BrandLogo } from '@/components/ComerciosClient';
 
-type PerfilNav = 'publico' | 'afiliado' | 'negocio';
+type ModoNav = 'socio' | 'negocio';
 
-const ITEMS_POR_PERFIL: Record<PerfilNav, { href: string; label: string }[]> = {
-  publico: [
-    { href: '/', label: 'Directorio' },
-    { href: '/agenda', label: 'Agenda' },
-    { href: '/afiliar', label: 'Afiliarme' },
-    { href: '/pasaporte', label: 'Activar Pase' },
-  ],
-  afiliado: [
-    { href: '/', label: 'Directorio' },
-    { href: '/pasaporte', label: 'Carnet QR' },
-    { href: '/perfil', label: 'Mi Perfil' },
-    { href: '/experiencias', label: 'Sellos' },
-    { href: '/comunidad', label: 'Fundadores' },
-    { href: '/agenda', label: 'Agenda' },
-  ],
-  negocio: [
-    { href: '/', label: 'Directorio' },
-    { href: '/validar', label: 'Validar QR' },
-    { href: '/oficina', label: 'Oficina' },
-    { href: '/afiliar', label: 'Planes' },
-  ],
-};
+const MODULOS_SOCIO = [
+  { href: '/', label: 'Directorio' },
+  { href: '/beneficios', label: 'Beneficios' },
+  { href: '/experiencias', label: 'Experiencias y Turismo' },
+  { href: '/oportunidades', label: 'Oportunidades' },
+  { href: '/familiar', label: 'Familiar' },
+  { href: '/social', label: 'Social' },
+  { href: '/cultura', label: 'Cultura' },
+  { href: '/deporte', label: 'Deporte' },
+  { href: '/empresarial', label: 'Empresarial' },
+  { href: '/comunidad', label: 'Comunidad' },
+  { href: '/agenda', label: 'Agenda' },
+  { href: '/pasaporte', label: 'Pasaporte' },
+] as const;
 
-function detectarPerfilInicial(pathname: string): PerfilNav {
+const MODULOS_NEGOCIO = [
+  { href: '/', label: 'Directorio' },
+  { href: '/validar', label: 'Validar QR' },
+  { href: '/oficina', label: 'Intranet / Oficina' },
+  { href: '/afiliar', label: 'Afiliar Negocio' },
+  { href: '/beneficios', label: 'Ver Beneficios' },
+] as const;
+
+function detectarModo(pathname: string): ModoNav {
   if (
     pathname.startsWith('/validar') ||
     pathname.startsWith('/oficina') ||
+    pathname.startsWith('/afiliar') ||
     pathname.includes('/oficina')
   ) {
     return 'negocio';
   }
-  if (
-    pathname.startsWith('/pasaporte') ||
-    pathname.startsWith('/perfil') ||
-    pathname.startsWith('/experiencias') ||
-    pathname.startsWith('/comunidad')
-  ) {
-    return 'afiliado';
-  }
-  return 'publico';
+  return 'socio';
 }
 
 export default function ClubNav() {
   const pathname = usePathname();
-  const perfilDetectado = useMemo(() => detectarPerfilInicial(pathname), [pathname]);
-  const [perfilManual, setPerfilManual] = useState<PerfilNav | null>(null);
-  const perfil = perfilManual ?? perfilDetectado;
-  const items = ITEMS_POR_PERFIL[perfil];
+  const modoDetectado = useMemo(() => detectarModo(pathname), [pathname]);
+  const [modoManual, setModoManual] = useState<ModoNav | null>(null);
+  const [menuAbierto, setMenuAbierto] = useState(false);
+
+  const modo = modoManual ?? modoDetectado;
+  const items = modo === 'negocio' ? MODULOS_NEGOCIO : MODULOS_SOCIO;
+
+  useEffect(() => {
+    setMenuAbierto(false);
+    setModoManual(null);
+  }, [pathname]);
 
   return (
-    <nav
-      aria-label="Navegación Club Catacaos"
-      className="sticky top-0 z-40 border-b border-slate-800/90 bg-[#0b1318]/95 backdrop-blur"
-    >
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-2.5">
-        <div className="flex items-center gap-3 overflow-x-auto">
-          <Link href="/" className="flex shrink-0 items-center gap-2 text-sm font-bold text-white">
-            <span className="h-2.5 w-2.5 rounded-full bg-teal-400" />
-            <span>Club Catacaos</span>
-          </Link>
-
-          <div className="flex items-center gap-1.5 text-xs">
-            {items.map((item) => {
-              const active =
-                item.href === '/'
-                  ? pathname === '/'
-                  : pathname === item.href || pathname.startsWith(`${item.href}/`);
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className={`shrink-0 rounded-lg px-2.5 py-1.5 font-semibold transition ${
-                    active
-                      ? 'bg-teal-400 text-slate-950'
-                      : 'border border-slate-800 bg-[#111c23] text-slate-300 hover:border-teal-400/50 hover:text-white'
-                  }`}
-                >
-                  {item.label}
-                </Link>
-              );
-            })}
+    <header className="sticky top-0 z-40 border-b border-slate-800/90 bg-[#0b1318]/95 backdrop-blur">
+      <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-2.5">
+        <Link href="/" className="flex shrink-0 items-center gap-2.5">
+          <BrandLogo className="h-9 w-9" />
+          <div className="leading-tight">
+            <span className="block text-sm font-extrabold text-white">Club Catacaos</span>
+            <span className="block text-[10px] text-slate-400">
+              {modo === 'negocio' ? 'Intranet Negocio' : 'Ecosistema Socio'}
+            </span>
           </div>
-        </div>
+        </Link>
 
-        <div className="flex shrink-0 items-center rounded-xl border border-slate-800 bg-[#111c23] p-0.5 text-[11px]">
-          {(['publico', 'afiliado', 'negocio'] as PerfilNav[]).map((modo) => (
+        <nav
+          aria-label="Módulos principales"
+          className="hidden lg:flex flex-1 items-center gap-1 overflow-x-auto pb-0.5 text-xs"
+        >
+          {items.slice(0, 7).map((item) => {
+            const active =
+              item.href === '/'
+                ? pathname === '/'
+                : pathname === item.href || pathname.startsWith(`${item.href}/`);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`shrink-0 rounded-lg px-2.5 py-1.5 font-semibold transition ${
+                  active
+                    ? 'bg-emerald-400 text-slate-950'
+                    : 'border border-slate-800 bg-[#111c23] text-slate-300 hover:border-teal-400/50 hover:text-white'
+                }`}
+              >
+                {item.label}
+              </Link>
+            );
+          })}
+        </nav>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <div className="flex items-center rounded-xl border border-slate-800 bg-[#111c23] p-0.5 text-[11px]">
             <button
-              key={modo}
               type="button"
-              onClick={() => setPerfilManual(modo)}
-              className={`rounded-lg px-2.5 py-1 font-semibold capitalize transition ${
-                perfil === modo
-                  ? 'bg-emerald-400 text-slate-950'
+              onClick={() => setModoManual('socio')}
+              className={`rounded-lg px-2.5 py-1 font-semibold transition ${
+                modo === 'socio'
+                  ? 'bg-teal-400 text-slate-950'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              {modo === 'publico' ? 'Directorio' : modo}
+              Socio
             </button>
-          ))}
+            <button
+              type="button"
+              onClick={() => setModoManual('negocio')}
+              className={`rounded-lg px-2.5 py-1 font-semibold transition ${
+                modo === 'negocio'
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Negocio
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setMenuAbierto((v) => !v)}
+            aria-expanded={menuAbierto}
+            className="rounded-xl border border-slate-700 bg-[#111c23] px-3 py-1.5 text-xs font-bold text-white hover:border-teal-400/60"
+          >
+            {menuAbierto ? 'Cerrar' : 'Módulos'}
+          </button>
         </div>
       </div>
-    </nav>
+
+      {menuAbierto && (
+        <div className="border-t border-slate-800 bg-[#0d171e] px-4 py-4">
+          <div className="mx-auto grid max-w-6xl grid-cols-1 gap-4 md:grid-cols-2">
+            <div>
+              <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                Módulos del Club / Socio
+              </p>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {MODULOS_SOCIO.map((item) => {
+                  const active =
+                    item.href === '/'
+                      ? pathname === '/'
+                      : pathname === item.href || pathname.startsWith(`${item.href}/`);
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      className={`rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                        active
+                          ? 'border-emerald-400 bg-emerald-400/15 text-emerald-200'
+                          : 'border-slate-800 bg-[#111c23] text-slate-300 hover:border-teal-400/50 hover:text-white'
+                      }`}
+                    >
+                      {item.label}
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                Intranet de Negocios
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                {MODULOS_NEGOCIO.map((item) => {
+                  const active =
+                    item.href === '/'
+                      ? pathname === '/'
+                      : pathname === item.href || pathname.startsWith(`${item.href}/`);
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      className={`rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                        active
+                          ? 'border-amber-400 bg-amber-400/15 text-amber-200'
+                          : 'border-slate-800 bg-[#111c23] text-slate-300 hover:border-amber-400/50 hover:text-white'
+                      }`}
+                    >
+                      {item.label}
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </header>
   );
 }
