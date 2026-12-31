@@ -7,17 +7,6 @@ import { BrandLogo } from '@/components/ComerciosClient';
 import { DirectorioClub } from '@/components/DirectorioClub';
 import type { ComercioDirectorio } from '@/lib/directorio-comercios';
 
-const SECCIONES_CLUB = [
-  { href: '/agenda', label: 'Agenda', desc: 'Cronograma y 6 áreas' },
-  { href: '/comunidad', label: 'Fundadores', desc: 'Cuadro 1–100 y muro' },
-  { href: '/experiencias', label: 'Sellos', desc: 'Pasaporte de visitas' },
-  { href: '/pasaporte', label: 'Carnet QR', desc: 'Activar o ver pase' },
-  { href: '/perfil', label: 'Mi Perfil', desc: 'Vigencia y cuenta' },
-  { href: '/validar', label: 'Validar QR', desc: 'Panel de aliados' },
-  { href: '/oficina', label: 'Oficina', desc: 'Operación del club' },
-  { href: '/admin/pagos', label: 'Admin Pagos', desc: 'Conciliar vouchers' },
-];
-
 async function cargarComerciosPortada(): Promise<ComercioDirectorio[]> {
   await connection();
 
@@ -44,7 +33,6 @@ async function cargarComerciosPortada(): Promise<ComercioDirectorio[]> {
     return consultaCompleta.data as ComercioDirectorio[];
   }
 
-  // Respaldo si area_principal, nivel_comercial o descuento_pct aún no existen en comercios
   const respaldo = await supabase
     .from('comercios')
     .select('id, nombre, rubro, es_destacado, verificado, direccion, logo_url, banner_url')
@@ -75,9 +63,7 @@ export default function HomePage() {
       <main className="mx-auto max-w-5xl space-y-6 px-4 pt-6 pb-24">
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-700 bg-[#111c23]">
-              <BrandLogo />
-            </div>
+            <BrandLogo />
             <div>
               <h1 className="text-xl font-bold text-white">Club Catacaos</h1>
               <p className="text-xs text-slate-400">
@@ -88,16 +74,22 @@ export default function HomePage() {
 
           <div className="flex flex-wrap items-center gap-2">
             <Link
+              href="/agenda"
+              className="rounded-xl border border-slate-700 bg-[#111c23] px-3.5 py-2 text-xs font-semibold text-slate-200 hover:border-teal-400/60"
+            >
+              Agenda
+            </Link>
+            <Link
               href="/pasaporte?codigo=CC-2026-8841"
               className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
             >
-              Carnet QR
+              Mi Carnet QR
             </Link>
             <Link
               href="/afiliar"
               className="rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-300"
             >
-              Afiliar negocio
+              Afiliarme / Negocio
             </Link>
           </div>
         </header>
@@ -111,33 +103,23 @@ export default function HomePage() {
               Activa tu Carnet QR para acceder a descuentos en caja
             </h2>
             <p className="text-xs text-emerald-100/90">
-              Preséntalo en picanterías, talleres artesanales, tiendas y servicios afiliados.
+              Si ya pagaste, entra a tu pase o perfil; si tienes un local, gestiona tu panel aliado.
             </p>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             <Link
               href="/pasaporte"
               className="rounded-xl bg-emerald-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 transition hover:bg-emerald-300"
             >
               Obtener / Ver Carnet QR
             </Link>
-          </div>
-        </section>
-
-        {/* Accesos directos a todas las secciones del club */}
-        <section aria-label="Secciones del club" className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-          {SECCIONES_CLUB.map((item) => (
             <Link
-              key={item.href}
-              href={item.href}
-              className="group rounded-xl border border-slate-800 bg-[#111c23] px-3.5 py-3 transition hover:border-teal-400/60 hover:bg-[#15232c]"
+              href="/validar"
+              className="rounded-xl border border-white/25 bg-black/25 px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-black/40"
             >
-              <p className="text-xs font-bold text-white group-hover:text-teal-300">
-                {item.label}
-              </p>
-              <p className="mt-0.5 text-[11px] text-slate-400">{item.desc}</p>
+              Soy Negocio
             </Link>
-          ))}
+          </div>
         </section>
 
         <Suspense
