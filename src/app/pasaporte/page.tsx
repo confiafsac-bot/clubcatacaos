@@ -38,13 +38,13 @@ const MODULOS_MIEMBRO = [
   { href: '/beneficios', titulo: 'Beneficios', detalle: 'Ofertas activas', icono: '🏷️' },
   { href: '/comunidad', titulo: 'Comunidad', detalle: 'Fundadores 1–100', icono: '🏛️' },
   { href: '/experiencias', titulo: 'Experiencias', detalle: 'Rutas y sellos', icono: '🧭' },
-  { href: '/oportunidades', titulo: 'Oportunidades', detalle: 'Alianzas y club', icono: '⚡' },
+  { href: '/', titulo: 'Oportunidades', detalle: 'Aliados y club', icono: '⚡' },
   { href: '/agenda', titulo: 'Agenda', detalle: 'Eventos y fechas', icono: '📅' },
-  { href: '/familiar', titulo: 'Familiar', detalle: 'Plan en familia', icono: '👨‍👩‍👧' },
-  { href: '/social', titulo: 'Social', detalle: 'Brigadas y ayuda', icono: '🤝' },
-  { href: '/cultura', titulo: 'Cultura', detalle: 'Arte y tradición', icono: '🎭' },
-  { href: '/deporte', titulo: 'Deporte', detalle: 'Torneos y rutas', icono: '🏃' },
-  { href: '/empresarial', titulo: 'Empresarial', detalle: 'Networking', icono: '💼' },
+  { href: '/perfil', titulo: 'Familiar', detalle: 'Plan y titular', icono: '👨‍👩‍👧' },
+  { href: '/agenda?area=social', titulo: 'Social', detalle: 'Brigadas y ayuda', icono: '🤝' },
+  { href: '/agenda?area=cultura', titulo: 'Cultura', detalle: 'Arte y tradición', icono: '🎭' },
+  { href: '/agenda?area=deporte', titulo: 'Deporte', detalle: 'Torneos y rutas', icono: '🏃' },
+  { href: '/agenda?area=empresarial', titulo: 'Empresarial', detalle: 'Networking', icono: '💼' },
   {
     href: '/reglamento',
     titulo: 'Reglamento',
@@ -402,7 +402,7 @@ export default function PasaportePage() {
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                 {MODULOS_MIEMBRO.map((mod) => (
                   <Link
-                    key={mod.href}
+                    key={`${mod.href}-${mod.titulo}`}
                     href={mod.href}
                     className="group flex flex-col items-start gap-2 rounded-2xl border border-slate-800 bg-[#0b1318] p-4 transition hover:-translate-y-0.5 hover:border-teal-400/60"
                   >
