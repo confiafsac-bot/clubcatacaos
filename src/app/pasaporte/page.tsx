@@ -30,6 +30,81 @@ const TITULAR_COBRO = 'E. Nogrovejo';
 const METODO_COBRO = 'Plin / Yape a Otros Bancos - Banco Dale';
 const REGLAMENTO_VERSION = '1.0';
 
+const MODULOS_MIEMBRO = [
+  {
+    href: '/beneficios',
+    titulo: 'Beneficios',
+    detalle: 'Publicaciones y promos activas de aliados',
+    badge: 'Ofertas',
+  },
+  {
+    href: '/comunidad',
+    titulo: 'Comunidad',
+    detalle: 'Fundadores (1–100) y muro de socios',
+    badge: 'Red',
+  },
+  {
+    href: '/experiencias',
+    titulo: 'Experiencias',
+    detalle: 'Rutas, sellos y visitas en Catacaos',
+    badge: 'Sellos',
+  },
+  {
+    href: '/oportunidades',
+    titulo: 'Oportunidades',
+    detalle: 'Convocatorias, alianzas y vacantes',
+    badge: 'Club',
+  },
+  {
+    href: '/agenda',
+    titulo: 'Agenda',
+    detalle: 'Cronograma por área y frecuencia',
+    badge: 'Eventos',
+  },
+  {
+    href: '/perfil',
+    titulo: 'Mi Perfil',
+    detalle: 'Vigencia, datos y estado de membresía',
+    badge: 'Cuenta',
+  },
+  {
+    href: '/familiar',
+    titulo: 'Familiar',
+    detalle: 'Actividades y beneficios en familia',
+    badge: 'Área',
+  },
+  {
+    href: '/social',
+    titulo: 'Social',
+    detalle: 'Brigadas y campañas comunitarias',
+    badge: 'Área',
+  },
+  {
+    href: '/cultura',
+    titulo: 'Cultura',
+    detalle: 'Tradiciones, arte y talleres',
+    badge: 'Área',
+  },
+  {
+    href: '/deporte',
+    titulo: 'Deporte',
+    detalle: 'Encuentros y rutas activas',
+    badge: 'Área',
+  },
+  {
+    href: '/empresarial',
+    titulo: 'Empresarial',
+    detalle: 'Networking y ruedas de negocio',
+    badge: 'Área',
+  },
+  {
+    href: '/reglamento',
+    titulo: 'Reglamento',
+    detalle: `Normas de membresía v${REGLAMENTO_VERSION}`,
+    badge: 'Legal',
+  },
+] as const;
+
 function normalizarCodigo(raw: string): string {
   return raw.trim().toUpperCase().replace(/\s+/g, '-');
 }
@@ -253,13 +328,15 @@ export default function PasaportePage() {
 
   return (
     <main className="min-h-screen bg-[#0b1318] px-4 py-8 pb-24 text-white">
-      <div className="mx-auto max-w-xl space-y-5">
-        <header className="flex items-center justify-between gap-3">
+      <div className="mx-auto max-w-4xl space-y-6">
+        <header className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <span className="inline-flex items-center rounded-full border border-teal-400/40 bg-teal-500/10 px-3 py-1 text-[11px] font-semibold text-teal-200">
-              Carnet Personal · Club Catacaos
+              {vigente ? 'Oficina del Miembro · Club Catacaos' : 'Carnet Personal · Club Catacaos'}
             </span>
-            <h1 className="mt-2 text-2xl font-bold">Mi Carnet QR</h1>
+            <h1 className="mt-2 text-2xl font-bold">
+              {vigente ? 'Mi Oficina y Carnet QR' : 'Mi Carnet QR'}
+            </h1>
             {usuarioEmail && (
               <p className="mt-0.5 text-xs text-slate-400">Sesión: {usuarioEmail}</p>
             )}
@@ -277,7 +354,7 @@ export default function PasaportePage() {
               href="/"
               className="rounded-xl border border-slate-700 bg-[#111c23] px-3 py-2 text-xs text-slate-200 hover:border-teal-400"
             >
-              Inicio
+              Directorio público
             </Link>
           </div>
         </header>
@@ -287,56 +364,98 @@ export default function PasaportePage() {
             Verificando tu estado de vigencia...
           </section>
         ) : vigente && miCarnet?.codigo && miQrUrl ? (
-          <section className="space-y-4 rounded-2xl border border-emerald-500/35 bg-[#111c23] p-6 text-center">
-            <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
-              <span className="rounded-full bg-emerald-500/15 px-3 py-1 font-semibold text-emerald-300">
-                Tu carnet está vigente
-              </span>
-              <span className="rounded-full border border-slate-700 bg-[#0b1318] px-3 py-1 text-slate-300">
-                {planLabel}
-              </span>
-              {typeof miCarnet.dias_restantes === 'number' && (
-                <span className="rounded-full border border-teal-400/30 bg-teal-500/10 px-3 py-1 font-semibold text-teal-200">
-                  {miCarnet.dias_restantes} día(s) restantes
+          <>
+            <section className="space-y-4 rounded-2xl border border-emerald-500/35 bg-[#111c23] p-6 text-center">
+              <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
+                <span className="rounded-full bg-emerald-500/15 px-3 py-1 font-semibold text-emerald-300">
+                  Tu carnet está vigente
                 </span>
-              )}
-            </div>
+                <span className="rounded-full border border-slate-700 bg-[#0b1318] px-3 py-1 text-slate-300">
+                  {planLabel}
+                </span>
+                {typeof miCarnet.dias_restantes === 'number' && (
+                  <span className="rounded-full border border-teal-400/30 bg-teal-500/10 px-3 py-1 font-semibold text-teal-200">
+                    {miCarnet.dias_restantes} día(s) restantes
+                  </span>
+                )}
+              </div>
 
-            <div className="mx-auto inline-block rounded-2xl bg-white p-4">
-              <img src={miQrUrl} alt={`Mi QR ${miCarnet.codigo}`} className="h-52 w-52" />
-            </div>
+              <div className="mx-auto inline-block rounded-2xl bg-white p-4">
+                <img src={miQrUrl} alt={`Mi QR ${miCarnet.codigo}`} className="h-52 w-52" />
+              </div>
 
-            <div>
-              <p className="text-xl font-extrabold tracking-wider text-white">{miCarnet.codigo}</p>
-              {miCarnet.vence_en && (
-                <p className="mt-1 text-xs text-slate-400">
-                  Vence el{' '}
-                  <strong className="text-slate-200">
-                    {new Date(miCarnet.vence_en).toLocaleDateString('es-PE', {
-                      day: '2-digit',
-                      month: 'short',
-                      year: 'numeric',
-                    })}
-                  </strong>
-                </p>
-              )}
-            </div>
-          </section>
+              <div>
+                <p className="text-xl font-extrabold tracking-wider text-white">{miCarnet.codigo}</p>
+                {miCarnet.vence_en && (
+                  <p className="mt-1 text-xs text-slate-400">
+                    Vence el{' '}
+                    <strong className="text-slate-200">
+                      {new Date(miCarnet.vence_en).toLocaleDateString('es-PE', {
+                        day: '2-digit',
+                        month: 'short',
+                        year: 'numeric',
+                      })}
+                    </strong>
+                  </p>
+                )}
+              </div>
+            </section>
+
+            <section className="space-y-3 rounded-2xl border border-teal-500/25 bg-[#111c23] p-5">
+              <div className="flex flex-wrap items-end justify-between gap-2 border-b border-slate-800 pb-3">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-teal-300">
+                    Acceso exclusivo para miembros activos
+                  </p>
+                  <h2 className="text-lg font-bold text-white">Tu Oficina de Socio</h2>
+                  <p className="text-xs text-slate-400">
+                    Publicaciones de beneficios de los negocios, comunidad, experiencias y agenda.
+                  </p>
+                </div>
+                <Link
+                  href="/beneficios"
+                  className="rounded-xl bg-emerald-400 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-emerald-300"
+                >
+                  Ver Beneficios →
+                </Link>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {MODULOS_MIEMBRO.map((mod) => (
+                  <Link
+                    key={mod.href}
+                    href={mod.href}
+                    className="group rounded-xl border border-slate-800 bg-[#0b1318] p-4 transition hover:border-teal-400/60"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-white group-hover:text-teal-300">
+                        {mod.titulo}
+                      </span>
+                      <span className="rounded-md border border-slate-700 bg-[#111c23] px-2 py-0.5 text-[10px] font-semibold text-slate-300">
+                        {mod.badge}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-slate-400">{mod.detalle}</p>
+                  </Link>
+                ))}
+              </div>
+            </section>
+          </>
         ) : (
-          <section className="space-y-4 rounded-2xl border border-amber-500/35 bg-[#111c23] p-6">
+          <section className="mx-auto max-w-xl space-y-4 rounded-2xl border border-amber-500/35 bg-[#111c23] p-6">
             <div className="space-y-1">
               <span className="inline-flex rounded-full bg-amber-500/15 px-3 py-1 text-[11px] font-semibold text-amber-300">
                 {ultimoPago?.estado === 'pendiente'
                   ? `Pago en revisión (${ultimoPago.referencia_id || miCodigo || 'pendiente'})`
                   : miCarnet?.vencido
-                  ? 'Tu carnet está vencido'
-                  : 'Aún no tienes carnet activo'}
+                    ? 'Tu carnet está vencido'
+                    : 'Aún no tienes carnet activo'}
               </span>
               <h2 className="pt-1 text-lg font-bold text-white">Activa o renueva tu carnet</h2>
               <p className="text-xs text-slate-300">
                 {ultimoPago?.estado === 'pendiente'
-                  ? 'Ya recibimos tu voucher. Apenas se apruebe, aparecerá tu QR aquí automáticamente.'
-                  : 'Sin pago aprobado en servidor no se muestra ningún QR vigente.'}
+                  ? 'Ya recibimos tu voucher. Apenas se apruebe, se habilitarán tu QR y tu oficina de miembro.'
+                  : 'Sin pago aprobado en servidor no se muestra ningún QR vigente ni los módulos de miembro.'}
               </p>
             </div>
 
@@ -428,8 +547,12 @@ export default function PasaportePage() {
                   onChange={handleVoucherChange}
                   className="w-full text-xs text-slate-300"
                 />
-                {subiendoVoucher && <p className="mt-1 text-[11px] text-slate-400">Subiendo voucher...</p>}
-                {voucherUrl && <p className="mt-1 truncate text-[11px] text-teal-300">Voucher adjunto listo</p>}
+                {subiendoVoucher && (
+                  <p className="mt-1 text-[11px] text-slate-400">Subiendo voucher...</p>
+                )}
+                {voucherUrl && (
+                  <p className="mt-1 truncate text-[11px] text-teal-300">Voucher adjunto listo</p>
+                )}
               </div>
 
               <label className="flex items-start gap-2.5 rounded-xl border border-slate-800 bg-[#0b1318] p-3 text-xs text-slate-300">
@@ -462,18 +585,24 @@ export default function PasaportePage() {
                 {enviandoPago
                   ? 'ENVIANDO VOUCHER...'
                   : planSeleccionado === '365d'
-                  ? 'PAGAR PLAN ANUAL 365 DÍAS (S/. 50)'
-                  : 'PAGAR PLAN 15 DÍAS (S/. 5)'}
+                    ? 'PAGAR PLAN ANUAL 365 DÍAS (S/. 50)'
+                    : 'PAGAR PLAN 15 DÍAS (S/. 5)'}
               </button>
 
               {error && (
-                <div role="alert" className="rounded-xl border border-rose-500/40 bg-rose-950/70 px-4 py-3 text-xs text-rose-200">
+                <div
+                  role="alert"
+                  className="rounded-xl border border-rose-500/40 bg-rose-950/70 px-4 py-3 text-xs text-rose-200"
+                >
                   {error}
                 </div>
               )}
 
               {avisoPago && (
-                <div role="status" className="rounded-xl border border-emerald-500/40 bg-emerald-950/70 px-4 py-3 text-xs text-emerald-200">
+                <div
+                  role="status"
+                  className="rounded-xl border border-emerald-500/40 bg-emerald-950/70 px-4 py-3 text-xs text-emerald-200"
+                >
                   {avisoPago}
                 </div>
               )}
@@ -481,7 +610,7 @@ export default function PasaportePage() {
           </section>
         )}
 
-        <section className="space-y-3 rounded-2xl border border-slate-800 bg-[#111c23] p-4">
+        <section className="mx-auto max-w-xl space-y-3 rounded-2xl border border-slate-800 bg-[#111c23] p-4">
           <div className="flex items-center justify-between">
             <h2 className="text-xs font-bold uppercase tracking-wide text-slate-300">
               Verificar otro código (solo consulta)
