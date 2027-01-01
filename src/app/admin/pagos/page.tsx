@@ -37,6 +37,7 @@ export default function AdminPagosPage() {
   const cargar = useCallback(async () => {
     setCargando(true);
     setSinAcceso(null);
+    setMensaje(null);
     try {
       const res = await fetch('/api/pagos/pendientes', { cache: 'no-store' });
       const data = await res.json().catch(() => null);
@@ -45,9 +46,16 @@ export default function AdminPagosPage() {
         setPagos([]);
         return;
       }
-      if (res.ok && Array.isArray(data?.pagos)) {
+      if (!res.ok) {
+        setMensaje(data?.error || 'No se pudieron cargar los pagos pendientes.');
+        setPagos([]);
+        return;
+      }
+      if (Array.isArray(data?.pagos)) {
         setPagos(data.pagos);
       }
+    } catch {
+      setMensaje('Error de red al consultar pagos pendientes.');
     } finally {
       setCargando(false);
     }
@@ -72,9 +80,13 @@ export default function AdminPagosPage() {
         return;
       }
       setMensaje(
-        `Pago ${pagoId.slice(0, 8)} marcado como ${accion === 'aprobar' ? 'aprobado' : 'rechazado'}.`
+        `Pago ${pagoId.slice(0, 8)} marcado como ${
+          accion === 'aprobar' ? 'aprobado' : 'rechazado'
+        }.`
       );
       await cargar();
+    } catch {
+      setMensaje('Error de red al procesar el pago.');
     } finally {
       setProcesandoId(null);
     }
@@ -83,15 +95,28 @@ export default function AdminPagosPage() {
   return (
     <main className="min-h-screen bg-[#0b1318] px-4 py-8 text-white">
       <div className="mx-auto max-w-3xl space-y-4">
-        <div className="flex items-center justify-between">
-          <h1 className="text-2xl font-bold">Admin · Conciliación de Pagos</h1>
-          <button
-            type="button"
-            onClick={() => void cargar()}
-            className="rounded-xl border border-slate-700 bg-[#111c23] px-3 py-2 text-xs hover:border-teal-400"
-          >
-            Actualizar
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold">Admin · Conciliación de Pagos</h1>
+            <p className="text-xs text-slate-400">
+              Aprobación de vouchers de socios y planes de comercios.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Link
+              href="/pasaporte"
+              className="rounded-xl border border-slate-700 bg-[#111c23] px-3 py-2 text-xs text-slate-200 hover:border-teal-400"
+            >
+              Pasaporte
+            </Link>
+            <button
+              type="button"
+              onClick={() => void cargar()}
+              className="rounded-xl border border-slate-700 bg-[#111c23] px-3 py-2 text-xs hover:border-teal-400"
+            >
+              Actualizar
+            </button>
+          </div>
         </div>
 
         {mensaje && (
@@ -140,7 +165,8 @@ export default function AdminPagosPage() {
                   </div>
 
                   <p className="text-slate-300">
-                    Titular: {String(obs.nombre || '—')} · WhatsApp: {String(obs.whatsapp || '—')}
+                    Titular: {String(obs.nombre || '—')} · WhatsApp:{' '}
+                    {String(obs.whatsapp || '—')}
                   </p>
 
                   {p.voucher_url && (
