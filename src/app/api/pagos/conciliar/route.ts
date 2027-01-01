@@ -1,4 +1,5 @@
 ﻿import { NextRequest, NextResponse } from 'next/server';
+import { verificarAdmin } from '@/lib/admin-auth';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
 
 const CUPO_FUNDADORES_MAX = 100;
@@ -16,10 +17,14 @@ function normalizarCategoria(raw: unknown): CategoriaMiembro {
   return 'activo';
 }
 
+function normalizarPlan(raw: unknown): '15d' | '365d' {
+  const val = String(raw ?? '').trim().toLowerCase();
+  return val === '365d' || val === 'anual' || val === '365' ? '365d' : '15d';
+}
+
 function calcularVenceEn(planVigencia: string | null | undefined): string {
-  const dias = planVigencia === '365d' ? 365 : 15;
-  const vence = new Date(Date.now() + dias * 24 * 60 * 60 * 1000);
-  return vence.toISOString();
+  const dias = normalizarPlan(planVigencia) === '365d' ? 365 : 15;
+  return new Date(Date.now() + dias * 24 * 60 * 60 * 1000).toISOString();
 }
 
 function esErrorColumnaInexistente(message?: string | null): boolean {
@@ -27,6 +32,13 @@ function esErrorColumnaInexistente(message?: string | null): boolean {
   return (
     msg.includes('column') &&
     (msg.includes('does not exist') || msg.includes('schema cache'))
+  );
+}
+
+function getBaseUrl(): string {
+  return (process.env.NEXT_PUBLIC_SITE_URL || 'https://www.clubcatacaos.com').replace(
+    /\/+$/,
+    ''
   );
 }
 
@@ -44,10 +56,14 @@ async function notificarTelegramPago(texto: string): Promise<{
     };
   }
 
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+
   try {
     const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
       body: JSON.stringify({
         chat_id: chatId,
         text: texto,
@@ -73,6 +89,8 @@ async function notificarTelegramPago(texto: string): Promise<{
       ok: false,
       error: err instanceof Error ? err.message : 'Error de red con Telegram.',
     };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -110,6 +128,14 @@ async function asignarSiguienteNumeroFundador(
 }
 
 export async function GET(req: NextRequest) {
+  const auth = await verificarAdmin(req);
+  if (!auth.ok) {
+    return NextResponse.json(
+      { ok: false, error: auth.error },
+      { status: auth.status }
+    );
+  }
+
   const supabase = getSupabaseAdmin();
   if (!supabase) {
     return NextResponse.json(
@@ -121,16 +147,25 @@ export async function GET(req: NextRequest) {
   const estado = req.nextUrl.searchParams.get('estado')?.trim() || '';
   const tipo = req.nextUrl.searchParams.get('tipo')?.trim() || '';
 
-  let query = supabase
-    .from('pagos_conciliacion')
-    .select('*')
-    .order('created_at', { ascending: false })
-    .limit(100);
+  const buildQuery = (columnaOrden: 'created_at' | 'creado_en') => {
+    let query = supabase
+      .from('pagos_conciliacion')
+      .select('*')
+      .order(columnaOrden, { ascending: false, nullsFirst: false })
+      .limit(100);
 
-  if (estado) query = query.eq('estado', estado);
-  if (tipo) query = query.eq('tipo', tipo);
+    if (estado) query = query.eq('estado', estado);
+    if (tipo) query = query.eq('tipo', tipo);
+    return query;
+  };
 
-  const { data, error } = await query;
+  let { data, error } = await buildQuery('created_at');
+  if (error && esErrorColumnaInexistente(error.message)) {
+    const respaldo = await buildQuery('creado_en');
+    data = respaldo.data;
+    error = respaldo.error;
+  }
+
   if (error) {
     return NextResponse.json(
       { ok: false, error: error.message },
@@ -151,13 +186,16 @@ export async function POST(req: NextRequest) {
   }
 
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
-  const tipo = String(body?.tipo ?? 'pase_qr').trim();
-  const referenciaRaw = String(body?.referencia_id ?? '').trim();
+  const tipoRaw = String(body?.tipo ?? 'pase_qr').trim();
+  const tipo = tipoRaw === 'socio_pase' ? 'pase_qr' : tipoRaw;
+
+  const referenciaRaw = String(
+    body?.referencia_id ?? body?.codigo_ref ?? ''
+  ).trim();
   const referenciaId =
     tipo === 'pase_qr' ? normalizarCodigo(referenciaRaw) : referenciaRaw;
   const monto = Math.max(0, Number(body?.monto ?? 0) || 0);
-  const planVigencia =
-    String(body?.plan_vigencia ?? '15d').trim() === '365d' ? '365d' : '15d';
+  const planVigencia = normalizarPlan(body?.plan_vigencia ?? body?.plan ?? '15d');
   const voucherUrl =
     typeof body?.voucher_url === 'string' && body.voucher_url.trim()
       ? body.voucher_url.trim()
@@ -202,15 +240,28 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const titularObs =
+    typeof observaciones.nombre === 'string' && observaciones.nombre.trim()
+      ? observaciones.nombre.trim()
+      : null;
+  const whatsappObs =
+    typeof observaciones.whatsapp === 'string' && observaciones.whatsapp.trim()
+      ? observaciones.whatsapp.trim()
+      : null;
+
   const mensaje = [
     '🆕 Nueva solicitud en Club Catacaos',
     `• Tipo: ${tipo}`,
     `• Referencia: ${referenciaId}`,
     `• Plan: ${planVigencia} · Categoría: ${categoriaSolicitada}`,
     `• Monto: S/. ${monto.toFixed(2)}`,
-    `• Estado: pendiente`,
+    titularObs ? `• Titular: ${titularObs}` : null,
+    whatsappObs ? `• WhatsApp: ${whatsappObs}` : null,
     voucherUrl ? `• Voucher: ${voucherUrl}` : '• Voucher: no adjunto',
-  ].join('\n');
+    `• Conciliar: ${getBaseUrl()}/admin/pagos`,
+  ]
+    .filter(Boolean)
+    .join('\n');
 
   const tg = await notificarTelegramPago(mensaje);
   if (!tg.ok) {
@@ -221,6 +272,10 @@ export async function POST(req: NextRequest) {
     {
       ok: true,
       pago: data,
+      telegram: {
+        enviado: tg.ok,
+        motivo: tg.ok ? null : tg.error,
+      },
       telegram_ok: tg.ok,
       telegram_error: tg.ok ? null : tg.error,
     },
@@ -229,6 +284,14 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  const auth = await verificarAdmin(req);
+  if (!auth.ok) {
+    return NextResponse.json(
+      { ok: false, error: auth.error },
+      { status: auth.status }
+    );
+  }
+
   const supabase = getSupabaseAdmin();
   if (!supabase) {
     return NextResponse.json(
@@ -238,7 +301,7 @@ export async function PATCH(req: NextRequest) {
   }
 
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
-  const pagoId = String(body?.id ?? '').trim();
+  const pagoId = String(body?.id ?? body?.pago_id ?? '').trim();
   const accion = String(body?.accion ?? body?.estado ?? '')
     .trim()
     .toLowerCase();
@@ -292,12 +355,15 @@ export async function PATCH(req: NextRequest) {
 
   if (nuevoEstado === 'aprobado' && pago.tipo === 'pase_qr') {
     const codigoPase = normalizarCodigo(String(pago.referencia_id ?? ''));
-    const planVigencia =
-      pago.plan_vigencia === '365d' || obs.plan_vigencia === '365d'
-        ? '365d'
-        : '15d';
+    const planVigencia = normalizarPlan(
+      pago.plan_vigencia ?? obs.plan_vigencia ?? '15d'
+    );
     const venceEn = calcularVenceEn(planVigencia);
     const categoriaObs = normalizarCategoria(obs.categoria_miembro ?? 'activo');
+    const titularObs =
+      typeof obs.nombre === 'string' && obs.nombre.trim()
+        ? obs.nombre.trim()
+        : null;
 
     const { data: paseActual } = await supabase
       .from('pases_qr')
@@ -324,6 +390,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     const payloadPase: Record<string, unknown> = {
+      codigo: codigoPase,
       estado: 'activo',
       plan_vigencia: planVigencia,
       vence_en: venceEn,
@@ -331,24 +398,29 @@ export async function PATCH(req: NextRequest) {
         numeroFundadorAsignado !== null ? 'fundador' : categoriaFinal,
     };
 
+    if (titularObs) {
+      payloadPase.titular = titularObs;
+    }
     if (numeroFundadorAsignado !== null) {
       payloadPase.numero_fundador = numeroFundadorAsignado;
     }
 
     const { error: errPase } = await supabase
       .from('pases_qr')
-      .update(payloadPase)
-      .eq('codigo', codigoPase);
+      .upsert(payloadPase, { onConflict: 'codigo' });
 
     if (errPase && esErrorColumnaInexistente(errPase.message)) {
       await supabase
         .from('pases_qr')
-        .update({
-          estado: 'activo',
-          plan_vigencia: planVigencia,
-          vence_en: venceEn,
-        })
-        .eq('codigo', codigoPase);
+        .upsert(
+          {
+            codigo: codigoPase,
+            estado: 'activo',
+            plan_vigencia: planVigencia,
+            vence_en: venceEn,
+          },
+          { onConflict: 'codigo' }
+        );
     }
   }
 
@@ -386,6 +458,10 @@ export async function PATCH(req: NextRequest) {
     ok: true,
     pago: pagoActualizado,
     numero_fundador: numeroFundadorAsignado,
+    telegram: {
+      enviado: tgPatch.ok,
+      motivo: tgPatch.ok ? null : tgPatch.error,
+    },
     telegram_ok: tgPatch.ok,
     telegram_error: tgPatch.ok ? null : tgPatch.error,
   });
